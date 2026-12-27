@@ -11,7 +11,7 @@ const ENVELOPE_DAMAGE = /old automation was lost|may be partly written/;
 
 const PLAIN = [
   [ENVELOPE_DAMAGE, 'Live stopped in the middle of this write, and the automation this parameter had in the clip may be lost. Use Undo now to get it back.'],
-  [/Lock Envelopes/, 'Live copied no automation. Turn off Options > Lock Envelopes in Live, then write again.'],
+  [/Lock Envelopes/, 'Live did not keep this automation. In Live\'s Options menu, check that Lock Envelopes has no tick, then write again. If it has none, press Report a problem in Curve.'],
   [/did not answer in time|may (?:still )?have landed|may or may not be/, 'Live did not answer in time. The automation may be there or not. Look at the clip in Live before you write again.'],
   [/out of time|ran out/i, 'There was not enough time to write this. Write again with fewer lanes.'],
   [/disabled or controlled by a macro/, 'This parameter is turned off, or a rack macro controls it. Automate the macro instead.'],

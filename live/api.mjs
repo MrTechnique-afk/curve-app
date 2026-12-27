@@ -30,7 +30,7 @@ const LIVE_READS = {
   ],
   'get-property': [
     'tempo', 'signature_numerator', 'signature_denominator', 'loop_start', 'loop_length', 'loop_end',
-    'name', 'original_name', 'has_midi_input', 'is_foldable', 'is_frozen', 'class_name', 'type', 'can_have_chains',
+    'name', 'original_name', 'has_midi_input', 'has_audio_output', 'is_foldable', 'is_frozen', 'class_name', 'type', 'can_have_chains',
     'visible_macro_count', 'panning_mode', 'min', 'max', 'value', 'is_quantized', 'is_enabled', 'automation_state',
     'playing_slot_index', 'has_clip', 'has_envelopes', 'is_midi_clip', 'start_time', 'end_time', 'warping',
     'is_playing', 'current_song_time', 'playing_position', 'loop', 'looping', 'start_marker', 'warp_markers', 'file_path', 'time',

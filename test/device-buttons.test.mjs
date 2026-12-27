@@ -142,6 +142,28 @@ test('without a page the lanes are written to Live, at the addresses of today', 
   assert.deepEqual(await press('write'), { ok: true, outcome: 'written', text: `3 lanes written into the scene 1 clip on ${session.lanes[0].target.trackName}. A clip there is not as long as the lanes. ${SEE}` });
 });
 
+test('the device shows values in the units of Live, which are read once for each control', async () => {
+  const picture = async () => (await (await fetch(`${server.url}device/settings`)).json()).picture;
+  let shown = await picture();
+  assert.equal(shown.lanes.length, 3);
+  for (let i = 0; i < 50 && !/Hz/.test(shown.lanes[0].high); i += 1) { await new Promise((resolve) => { setTimeout(resolve, 20); }); shown = await picture(); }
+  assert.match(shown.lanes[0].high, /Hz$/);
+  assert.match(shown.lanes[0].texts[0], /Hz$/);
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  const { request } = sim;
+  let calls = 0;
+  sim.request = (...args) => { calls += 1; return request.apply(sim, args); };
+  try {
+    await picture();
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    assert.equal(calls, 0);
+    await save({ version: 1, session: { ...session, lanes: session.lanes.map((l) => ({ ...l, target: { ...l.target, key: `${l.target.key}-other` } })) } });
+    await picture();
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    assert.ok(calls > 0, 'another control has the same number, as after another Set was opened');
+  } finally { sim.request = request; }
+});
+
 test('each press of Write ends as written, not written, or something to do first', async () => {
   const outcome = async (value) => { await save({ version: 1, ...value }); const answer = await press('write'); assert.ok(answer.text.length > 20, answer.text); return [answer.ok, answer.outcome]; };
   const of = (change) => ({ session: { ...session, lanes: session.lanes.map((l) => ({ ...l, ...change(l) })) } });

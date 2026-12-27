@@ -44,14 +44,18 @@ function showOutcome(kind, text = '') {
 
 let drawn = '';
 /** Sends the lines to curve-picture.js, which draws them. Only when they changed, because drawing takes time from Live. */
-function showPicture(picture) {
-  const { lanes = [], bars = 0, more = 0 } = picture ?? {};
-  const text = JSON.stringify([lanes, bars, more]);
+function showPicture(picture, place = '') {
+  const { lanes = [], bars = 0, beats = 4, more = 0 } = picture ?? {};
+  const text = JSON.stringify([lanes, bars, beats, more, place]);
   if (text === drawn) return;
   drawn = text;
   // Max may put quotation marks around a name that contains ordinary spaces.
-  for (const { name, isWritten, values } of lanes) max.outlet('picture', 'lane', isWritten ? 1 : 0, name.replace(/\s/g, '\u00a0'), ...values);
-  max.outlet('picture', 'draw', bars, more);
+  const word = (value) => String(value ?? '').replace(/\s/g, '\u00a0') || '\u00a0';
+  for (const { name, full = name, isWritten, low, high, axis = ['', '', ''], values, texts = [] } of lanes) {
+    max.outlet('picture', 'lane', isWritten ? 1 : 0, ...[name, full, low, high, ...axis].map(word), ...values);
+    if (texts.length) max.outlet('picture', 'texts', ...texts.map(word));
+  }
+  max.outlet('picture', 'draw', bars, more, beats, ...place.split(' ').filter(Boolean));
 }
 
 /** Lights the length that the lanes have, and Auto and Add Knobs while they are on. A click has changed its own button already, so `always` sets all of them. */
@@ -60,7 +64,7 @@ async function showSettings(always = false) {
   const answer = port && await askServer('GET', '/device/settings').catch(() => null);
   // A Curve from before these lights has no such address, and answers with a text only.
   if (answer && typeof answer.auto === 'boolean') lit = { bars: answer.bars, auto: answer.auto, write: answer.write, adding: answer.adding === true };
-  if (answer?.picture !== undefined) showPicture(answer.picture);
+  if (answer?.picture !== undefined) showPicture(answer.picture, answer.write);
   if (!always && (acting || waiting.length || JSON.stringify(lit) === before)) return;
   // The lanes were changed or written in Curve's window meanwhile, so what was said about them is out of date.
   if (!always) showOutcome('');
@@ -72,13 +76,15 @@ async function showSettings(always = false) {
   max.outlet('length', 'Length', 'in', ...(lit?.bars && !LENGTHS.includes(lit.bars) ? ['bars:', String(lit.bars)] : ['bars']));
 }
 
-function usePort(next, text) {
+/** The port is only of use to someone who looks for a fault, so it is in the Max Console and not on the device. */
+function usePort(next, isShared = false) {
   port = next;
+  max.post(`Curve runs on port ${next}${isShared ? ' and was started by another Curve' : ''}.`);
   // The patcher may show that Curve was still starting.
   outcome ||= 'first';
   showOutcome('');
-  running = text;
-  show(text);
+  running = 'Curve is ready.';
+  show(running);
 }
 
 async function stopOwn() {
@@ -91,7 +97,7 @@ async function connect() {
   port = null;
   const found = await findCurve();
   if (found) {
-    usePort(found, `Running on port ${found} (started by another Curve)`);
+    usePort(found, true);
     return;
   }
   if (await startInstalled()) return;
@@ -103,9 +109,9 @@ async function connect() {
   const lower = await findCurve({ first: FIRST_PORT, end: own.port });
   if (lower) {
     await stopOwn();
-    usePort(lower, `Running on port ${lower} (started by another Curve)`);
+    usePort(lower, true);
   } else {
-    usePort(own.port, `Running on port ${own.port}`);
+    usePort(own.port);
   }
 }
 
@@ -125,7 +131,7 @@ async function startInstalled() {
   });
   const found = await findCurve();
   if (!found) throw new Error('Curve did not answer after it was started.');
-  usePort(found, `Running on port ${found}`);
+  usePort(found);
   return true;
 }
 

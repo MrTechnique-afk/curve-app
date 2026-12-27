@@ -1,4 +1,4 @@
-// Draws the lanes on the Curve device. Runs in Max's [jsui], which knows only older JavaScript, so there is no
+// Draws the lanes on the Curve device, and larger in the window that a click on them opens. Runs in Max's [jsui], which knows only older JavaScript, so there is no
 // let, const or arrow function here. curve-server.js sends the lanes when they have changed, and only "draw" draws.
 /* global mgraphics, outlet, arrayfromargs */
 autowatch = 0;
@@ -7,13 +7,19 @@ mgraphics.init();
 mgraphics.relative_coords = 0;
 mgraphics.autofill = 0;
 
+/** The room for names beside the lines, where there is none above them. */
 var NAME_WIDTH = 62;
+var LARGE_NAME_WIDTH = 190;
+/** From this height, a row has its name above the line. From the second one, the values of the control stand beside it too. */
+var NAME_ABOVE = 30;
+var AXIS_FROM = 58;
 var TOP = 1000;
 var FONT = 'Ableton Sans Medium';
 // Live's own displays are dark in each of its themes, so these colours suit them all.
 var BACK = [0.11, 0.11, 0.11, 1];
 var GRID = [0.24, 0.24, 0.24, 1];
 var TEXT = [0.8, 0.8, 0.8, 1];
+var DIM = [0.55, 0.55, 0.55, 1];
 var WAITING = [1, 0.68, 0.34, 1];
 var WRITTEN = [0.55, 0.72, 0.78, 1];
 
@@ -33,20 +39,35 @@ var said = null;
 var coming = [];
 var lanes = [];
 var bars = 0;
+var beats = 4;
 var more = 0;
+var place = '';
+/** What the mouse is over: a place in a row, or null. */
+var over = null;
 
-/** lane <1 when Live has it> <name> <values from 0 to 1000, two for each column> */
+/** lane <1 when Live has it> <name> <whole name> <lowest and highest value of the line> <highest, middle and lowest of the control> <values from 0 to 1000, two for each column> */
 function lane() {
   var words = arrayfromargs(arguments);
-  coming.push({ isWritten: Number(words[0]) === 1, name: String(words[1]), values: words.slice(2) });
+  coming.push({
+    isWritten: Number(words[0]) === 1, name: String(words[1]), full: String(words[2]), low: String(words[3]), high: String(words[4]),
+    axis: words.slice(5, 8), values: words.slice(8), texts: []
+  });
 }
 
-/** draw <number of bars> <number of lanes that have no row> */
-function draw(barCount, moreCount) {
+/** texts <the value at evenly spread places>, for the lane before */
+function texts() {
+  if (coming.length) coming[coming.length - 1].texts = arrayfromargs(arguments);
+}
+
+/** draw <number of bars> <number of lanes that have no row> <beats in a bar> <where Write puts the lanes> */
+function draw(barCount, moreCount, beatCount) {
   lanes = coming;
   coming = [];
   bars = Number(barCount);
   more = Number(moreCount);
+  beats = Number(beatCount) || 4;
+  place = arrayfromargs(arguments).slice(3).join(' ');
+  over = null;
   mgraphics.redraw();
 }
 
@@ -58,8 +79,24 @@ function outcome() {
   mgraphics.redraw();
 }
 
+/** On the device a click opens the larger window. In that window nothing listens to it. */
 function onclick() {
   if (said && said.hint) { said = null; mgraphics.redraw(); } else outlet(0, 'bang');
+}
+
+function onidle(x, y) {
+  var plan = layout();
+  var row = Math.floor((y - plan.top) / plan.row);
+  var part = (x - plan.left) / plan.width;
+  var isOver = !said && row >= 0 && row < lanes.length && part >= 0 && part < 1 && lanes[row].texts.length > 0;
+  var next = isOver ? { row: row, column: Math.floor(part * lanes[row].texts.length) } : null;
+  if (next === over || (next && over && next.row === over.row && next.column === over.column)) return;
+  over = next;
+  mgraphics.redraw();
+}
+
+function onidleout() {
+  if (over) { over = null; mgraphics.redraw(); }
 }
 
 function colour(c) { mgraphics.set_source_rgba(c[0], c[1], c[2], c[3]); }
@@ -72,35 +109,108 @@ function fit(text, width) {
   return short + '…';
 }
 
-function write(text, x, y, width) {
-  colour(TEXT);
+function widthOf(text) { return mgraphics.text_measure(text)[0]; }
+
+function write(text, x, y, width, tone) {
+  colour(tone || TEXT);
   mgraphics.move_to(x, y);
   mgraphics.show_text(fit(text, width));
+}
+
+/** Where everything is, for the present size and number of lanes. */
+function layout() {
+  var width = mgraphics.size[0];
+  var height = mgraphics.size[1];
+  var isLarge = width > 400;
+  var size = isLarge ? 12 : 9.5;
+  var top = isLarge ? 26 : 0;
+  var bottom = isLarge ? 18 : 12;
+  var row = (height - top - bottom) / Math.max(1, lanes.length + (more > 0 ? 1 : 0));
+  var isAbove = row >= NAME_ABOVE;
+  var left = isAbove ? 5 : (isLarge ? LARGE_NAME_WIDTH : NAME_WIDTH) + 6;
+  if (row >= AXIS_FROM) left = isLarge ? 70 : 48;
+  return {
+    isLarge: isLarge, size: size, top: top, bottom: bottom, row: row, isAbove: isAbove, hasAxis: row >= AXIS_FROM,
+    left: left, width: width - left - 5, head: isAbove ? size + (row >= AXIS_FROM ? 9 : 4) : 2
+  };
+}
+
+/** "3.2  1.4 kHz": bar 3, beat 2, and the value there. */
+function textUnderMouse() {
+  var texts = lanes[over.row].texts;
+  var beat = Math.floor((over.column / texts.length) * bars * beats + 0.001);
+  return (Math.floor(beat / beats) + 1) + '.' + (beat % beats + 1) + '  ' + texts[over.column];
 }
 
 function paint() {
   var width = mgraphics.size[0];
   var height = mgraphics.size[1];
+  var plan = layout();
   colour(BACK);
   mgraphics.rectangle(0, 0, width, height);
   mgraphics.fill();
   mgraphics.select_font_face(FONT);
-  mgraphics.set_font_size(9.5);
+  mgraphics.set_font_size(plan.size);
   if (said) { drawOutcome(width, height); return; }
   if (!lanes.length) {
     write('Your lines are shown here.', 6, height / 2 + 3, width - 12);
     return;
   }
-  var row = height / (lanes.length + (more > 0 ? 1 : 0));
-  var left = NAME_WIDTH + 6;
-  var plot = width - left - 4;
-  drawBars(left, plot, row * lanes.length);
-  for (var i = 0; i < lanes.length; i += 1) {
-    if (i > 0) { colour(GRID); mgraphics.rectangle(0, Math.round(row * i), width, 1); mgraphics.fill(); }
-    write(lanes[i].name, 5, row * i + row / 2 + 3, NAME_WIDTH - 3);
-    drawLine(lanes[i], left, row * i + 2, plot, row - 4);
+  if (plan.isLarge) write(place, 8, 17, width - 16);
+  drawBars(plan, height);
+  for (var i = 0; i < lanes.length; i += 1) drawRow(lanes[i], i, plan, width);
+  if (more > 0) write('and ' + more + ' more in Curve', 5, height - plan.bottom - plan.row / 2 + 3, width - 10);
+  if (!plan.isLarge) drawExpand(width);
+}
+
+function drawRow(item, i, plan, width) {
+  var top = plan.top + plan.row * i;
+  var isOver = over && over.row === i;
+  if (i > 0 || plan.isLarge) { colour(GRID); mgraphics.rectangle(0, Math.round(top), width, 1); mgraphics.fill(); }
+  if (plan.isAbove) {
+    colour(BACK);
+    mgraphics.rectangle(0, Math.round(top) + 1, width, plan.size + 4);
+    mgraphics.fill();
+    // The first row on the device has the sign for the larger view at its right end.
+    var end = width - 6 - (!plan.isLarge && i === 0 ? 14 : 0);
+    var right = fit(isOver ? textUnderMouse() : item.low === item.high ? item.low : item.low + ' to ' + item.high, (end - 5) * 0.6);
+    var room = end - widthOf(right) - 13;
+    write(right, end - widthOf(right), top + plan.size + 2, width, isOver ? TEXT : DIM);
+    write(widthOf(item.full) <= room ? item.full : item.name, 5, top + plan.size + 2, room);
+  } else {
+    var isWide = widthOf(item.full) <= plan.left - 10;
+    write(isOver ? textUnderMouse() : isWide ? item.full : item.name, 5, top + plan.row / 2 + plan.size / 3, plan.left - 9);
   }
-  if (more > 0) write('and ' + more + ' more in Curve', 5, height - row / 2 + 3, width - 10);
+  var lineTop = top + plan.head + 2;
+  var lineHeight = plan.row - plan.head - 5;
+  if (plan.hasAxis) {
+    for (var k = 0; k < 3; k += 1) {
+      write(String(item.axis[k]), 5, lineTop + (lineHeight * k) / 2 + plan.size / 3 + (k === 0 ? 2 : k === 2 ? -2 : 0), plan.left - 9, DIM);
+      colour(GRID);
+      mgraphics.rectangle(plan.left, Math.round(lineTop + (lineHeight * k) / 2), plan.width, 1);
+      mgraphics.fill();
+    }
+  }
+  drawLine(item, plan.left, lineTop, plan.width, lineHeight);
+  if (!isOver) return;
+  colour(TEXT);
+  mgraphics.rectangle(Math.round(plan.left + (over.column / item.texts.length) * plan.width), lineTop, 1, lineHeight);
+  mgraphics.fill();
+}
+
+/** Two corners that point outwards: a click shows the lines larger. */
+function drawExpand(width) {
+  var x = width - 13;
+  var y = 3;
+  colour(BACK);
+  mgraphics.rectangle(x - 2, 0, 15, 13);
+  mgraphics.fill();
+  colour(TEXT);
+  mgraphics.set_line_width(1);
+  mgraphics.move_to(x + 4, y + 0.5); mgraphics.line_to(x + 8.5, y + 0.5); mgraphics.line_to(x + 8.5, y + 5);
+  mgraphics.stroke();
+  mgraphics.move_to(x + 0.5, y + 4); mgraphics.line_to(x + 0.5, y + 8.5); mgraphics.line_to(x + 5, y + 8.5);
+  mgraphics.stroke();
 }
 
 /** Breaks a text into lines that fit. */
@@ -132,21 +242,28 @@ function drawOutcome(width, height) {
   if (said.hint) { colour(WRITTEN); mgraphics.move_to(12, height - 6); mgraphics.show_text(said.hint); }
 }
 
-function drawBars(left, width, height) {
-  var step = bars > 8 ? 4 : 1;
-  colour(GRID);
-  for (var bar = 0; bar <= bars; bar += step) {
-    mgraphics.rectangle(Math.round(left + (bar / bars) * width), 0, 1, height);
+/** A line at each bar, or at each 2nd, 4th or later one where numbers would touch. The numbers are under the lines. */
+function drawBars(plan, height) {
+  var least = plan.isLarge ? 26 : 16;
+  var step = 1;
+  while ((step / bars) * plan.width < least && step < bars) step *= 2;
+  var end = height - plan.bottom;
+  for (var bar = 0; bar < bars; bar += step) {
+    var x = Math.round(plan.left + (bar / bars) * plan.width);
+    colour(GRID);
+    mgraphics.rectangle(x, plan.top, 1, end - plan.top);
     mgraphics.fill();
+    write(String(bar + 1), x + 1, height - (plan.isLarge ? 5 : 3), least, DIM);
   }
 }
 
 function drawLine(item, left, top, width, height) {
   var values = item.values;
   colour(item.isWritten ? WRITTEN : WAITING);
-  mgraphics.set_line_width(1);
+  mgraphics.set_line_width(mgraphics.size[0] > 400 ? 1.5 : 1);
   for (var i = 0; i < values.length; i += 1) {
-    var x = left + ((i + 0.5) / values.length) * width;
+    // The first value of a column stands at its start and the second at its end, so that there are no stairs in a slope.
+    var x = left + ((i % 2 ? i + 1 : i) / values.length) * width;
     var y = top + (1 - values[i] / TOP) * height;
     if (i === 0) mgraphics.move_to(x, y); else mgraphics.line_to(x, y);
   }

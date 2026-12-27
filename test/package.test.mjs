@@ -112,22 +112,22 @@ function startDevice(root) {
   return device;
 }
 
-const lastPort = (device) => Number([...device.output.matchAll(/^state Running on port (\d+)/gm)].at(-1)?.[1]);
+const lastPort = (device) => Number([...device.output.matchAll(/^post Curve runs on port (\d+)/gm)].at(-1)?.[1]);
 
 test('two devices share one server, and the second takes over when the first goes', async () => {
   const root = deviceCopy('two', 43360);
   const devices = [startDevice(root), startDevice(root)];
-  const settled = () => devices.every((d) => /^state Running/m.test(d.output)) && lastPort(devices[0]) === lastPort(devices[1]);
+  const settled = () => devices.every((d) => /^state Curve is ready/m.test(d.output)) && lastPort(devices[0]) === lastPort(devices[1]);
   await until(settled, 'both devices running').catch((error) => {
     throw new Error(`${error.message}\n${devices.map((d) => d.output).join('\n---\n')}`);
   });
   const port = lastPort(devices[0]);
   assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 200);
 
-  const isShared = (d) => /started by another Curve/.test(d.output.trim().split('\n').at(-1));
+  const isShared = (d) => /started by another Curve/.test(d.output.match(/^post Curve runs.*$/gm).at(-1));
   const [owner, other] = isShared(devices[0]) ? [devices[1], devices[0]] : devices;
   owner.child.kill('SIGTERM');
-  await until(() => lastPort(other) && other.output.trim().split('\n').at(-1) === `state Running on port ${lastPort(other)}`, 'the other device takes over');
+  await until(() => !isShared(other) && other.output.trim().endsWith('state Curve is ready.'), 'the other device takes over');
   assert.equal((await fetch(`http://127.0.0.1:${lastPort(other)}/`)).status, 200);
   other.child.kill('SIGTERM');
 });

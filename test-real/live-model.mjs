@@ -371,7 +371,7 @@ export function createLive(options = {}) {
       name: (s) => name(s.name), is_empty: (s) => [state.tracks.every((found) => !found.slots[state.scenes.indexOf(s)].clip) ? 1 : 0],
     },
     Track: {
-      name: (t) => name(t.name), has_midi_input: (t) => [t.midi], has_audio_input: (t) => [t.midi ? 0 : 1], is_foldable: (t) => [t.foldable], is_frozen: (t) => [t.frozen], is_grouped: () => [0],
+      name: (t) => name(t.name), has_midi_input: (t) => [t.midi], has_audio_output: (t) => [t.midi && !t.devices.some((d) => d.type === 1) ? 0 : 1], has_audio_input: (t) => [t.midi ? 0 : 1], is_foldable: (t) => [t.foldable], is_frozen: (t) => [t.frozen], is_grouped: () => [0],
       group_track: () => NONE, clip_slots: (t) => list(t.slots ?? []), arrangement_clips: (t) => list(t.clips), take_lanes: () => [],
       devices: (t) => list(t.devices), mixer_device: (t) => one(t.mixer), playing_slot_index: (t) => [t.playing], fired_slot_index: () => [-1], can_be_frozen: () => [1],
       color: () => [0xff0000],

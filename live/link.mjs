@@ -196,6 +196,7 @@ function refuseIfNotReady({ ok, live, problems }) {
 
 const TRACK = {
   name: prop('name'), midi: prop('has_midi_input'), foldable: prop('is_foldable'), frozen: prop('is_frozen'),
+  sound: prop('has_audio_output'),
 };
 
 function trackKind(track) {
@@ -558,7 +559,7 @@ async function readLiveState(read, session) {
   for (const [i, path] of present.entries()) {
     if (!found[i]) continue;
     const { id, name, frozen } = found[i];
-    const state = { id, path, name: String(name), kind: trackKind(found[i]), frozen: Number(frozen) === 1 };
+    const state = { id, path, name: String(name), kind: trackKind(found[i]), frozen: Number(frozen) === 1, silent: Number(found[i].sound) === 0 };
     if (state.kind !== 'group' && destination.kind === 'arrangement') {
       const to = destination.startBeat + session.lengthBeats;
       state.clips = await arrangementClips(read, id, destination.startBeat, to);

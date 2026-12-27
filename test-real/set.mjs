@@ -18,7 +18,8 @@ export const liveSet = {
       }),
     ]),
     // Live gives a name of digits back as a number.
-    track('808', 1, [device('CC Control', 'MidiCcControl', 4, [param('Mod Wheel', { max: 127, value: 0 }), param('Bank', { min: 1, max: 128, value: 1, items: Array.from({ length: 128 }, (_, i) => `Bank ${i + 1}`) })])]),
+    track('808', 1, [device('CC Control', 'MidiCcControl', 4, [param('Mod Wheel', { max: 127, value: 0 }), param('Bank', { min: 1, max: 128, value: 1, items: Array.from({ length: 128 }, (_, i) => `Bank ${i + 1}`) })]),
+      device('Operator', 'Operator', 1, [param('Volume')])]),
     track('Vocal', 0, [
       device('Utility', 'StereoGain', 2, [param('Gain', { min: -1, max: 1, value: 0 }), param('Off By Macro', { enabled: 0 })]),
       device('Big Synth', 'PluginDevice', 2, []),

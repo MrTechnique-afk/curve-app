@@ -1,6 +1,6 @@
 {
   "name": "curve",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Writes and randomises automation in Ableton Live",
   "type": "module",
   "private": true,

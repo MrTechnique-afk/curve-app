@@ -189,3 +189,14 @@ test('inputs are not changed', () => {
   makePlan(given, state);
   assert.equal(JSON.stringify([given, state]), before);
 });
+
+test('the mixer of a MIDI track without an instrument is not written in the Arrangement, and its devices are', () => {
+  const lanes = [lane('a', { key: 't0/volume', devicePath: null, deviceName: null, paramName: 'Volume', writeTarget: 'volume' }), lane('b', { writeTarget: '473' })];
+  const plan = makePlan(session(lanes, at(0)), live({ silent: true }));
+  assert.deepEqual(plan.blocked.map(({ laneId }) => laneId), ['a']);
+  assert.match(plan.blocked[0].reason, /"Bass" has no instrument, so Live has no Volume/);
+  assert.deepEqual(plan.steps.filter((step) => step.action === 'write').map((step) => step.laneIds), [['b']]);
+  const alone = makePlan(session(lanes.slice(0, 1), at(0)), live({ silent: true }));
+  assert.deepEqual(alone.steps, [], 'no clip is made for nothing');
+  assert.deepEqual(makePlan(session(lanes, at(0)), live()).blocked, []);
+});

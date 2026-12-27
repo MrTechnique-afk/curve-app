@@ -123,6 +123,44 @@ function divider(left, i) {
   };
 }
 
+/** The larger graph, in a window of its own. Live has no such view for devices that are made in Max. */
+const EXPANDED = [100, 100, 720, 420];
+function expandedWindow() {
+  return object('obj-expanded', 'p "Curve lines"', [560, 700, 110, 22], 2, [], {
+    patcher: {
+      fileversion: 1,
+      appversion: { major: 9, minor: 0, revision: 0, architecture: 'x64', modernui: 1 },
+      classnamespace: 'box',
+      rect: EXPANDED,
+      openrect: EXPANDED,
+      openinpresentation: 1,
+      toolbarvisible: 0,
+      statusbarvisible: 0,
+      enablehscroll: 0,
+      enablevscroll: 0,
+      boxes: [
+        { box: { id: 'obj-in-lines', maxclass: 'inlet', index: 1, numinlets: 0, numoutlets: 1, outlettype: [''], patching_rect: [20, 440, 30, 30] } },
+        { box: { id: 'obj-in-opened', maxclass: 'inlet', index: 2, numinlets: 0, numoutlets: 1, outlettype: ['bang'], patching_rect: [200, 440, 30, 30] } },
+        // It stays above Live, has one size, and comes to the front when it was open already.
+        message('obj-float', 'window flags float, window flags nogrow, window flags nozoom, window exec, front', [200, 480, 420, 22]),
+        object('obj-window', 'thispatcher', [200, 510, 70, 22], 1, ['', '']),
+        pictureBox('obj-large-picture', [0, 0, EXPANDED[2], EXPANDED[3]], [0, 0, EXPANDED[2], EXPANDED[3]]),
+      ],
+      lines: [line('obj-in-lines', 0, 'obj-large-picture', 0), line('obj-in-opened', 0, 'obj-float', 0), line('obj-float', 0, 'obj-window', 0)],
+    },
+  });
+}
+
+/** The same script draws the lines on the device and in the window. It shows more where it has more room. */
+function pictureBox(id, patching, presentation, extra = {}) {
+  return {
+    box: {
+      id, maxclass: 'jsui', filename: 'curve-picture.js', border: 0, parameter_enable: 0, numinlets: 1, numoutlets: 1, outlettype: [''],
+      patching_rect: patching, presentation: 1, presentation_rect: presentation, ...extra,
+    },
+  };
+}
+
 /** Each button has a message of its own, and all go through one gate, which knows whether the script runs. */
 function actionButtons() {
   const boxes = [];
@@ -168,7 +206,7 @@ function actionButtons() {
     line('obj-actions-gate', 0, 'obj-actions-early', 0), line('obj-actions-early', 0, 'obj-actions-wait', 0), line('obj-actions-wait', 0, 'obj-set', 0), line('obj-actions-wait', 0, 'obj-actions-first', 0),
     line('obj-actions-early', 0, 'obj-none-lit', 0), line('obj-actions-late', 0, 'obj-none-lit', 0), line('obj-has-ended', 0, 'obj-none-lit', 0),
     line('obj-actions-gate', 1, 'obj-node', 0),
-    line('obj-actions-gate', 2, 'obj-actions-late', 0), line('obj-actions-late', 0, 'obj-actions-stopped', 0), line('obj-actions-stopped', 0, 'obj-set', 0), line('obj-actions-stopped', 0, 'obj-actions-first', 0), line('obj-actions-first', 0, 'obj-picture', 0),
+    line('obj-actions-gate', 2, 'obj-actions-late', 0), line('obj-actions-late', 0, 'obj-actions-stopped', 0), line('obj-actions-stopped', 0, 'obj-set', 0), line('obj-actions-stopped', 0, 'obj-actions-first', 0), line('obj-actions-first', 0, 'obj-picture', 0), line('obj-actions-first', 0, 'obj-expanded', 0),
     ...['obj-is-starting', 'obj-is-ready', 'obj-has-ended'].map((state) => line(state, 0, 'obj-actions-gate', 0)),
   );
   return { boxes, lines, names };
@@ -237,13 +275,15 @@ export function buildPatcher() {
     // The sizes once more, for every version of Max that would fit the box to the first words.
     message('obj-write-size', `presentation_rect ${WRITE_TEXT.join(' ')}`, [650, 60, 200, 22]),
     message('obj-state-size', `presentation_rect ${STATUS.join(' ')}`, [440, 60, 200, 22]),
-    {
-      box: {
-        id: 'obj-picture', maxclass: 'jsui', filename: 'curve-picture.js', varname: 'picture', border: 0, parameter_enable: 0,
-        annotation_name: 'Lines', annotation: 'The lines that Write puts into Live. Orange lines are not in Live yet, blue ones are. Click here to open Curve.',
-        numinlets: 1, numoutlets: 1, outlettype: [''], patching_rect: [560, 500, PICTURE[2], PICTURE[3]], presentation: 1, presentation_rect: PICTURE,
-      },
-    },
+    pictureBox('obj-picture', [560, 500, PICTURE[2], PICTURE[3]], PICTURE, {
+      varname: 'picture', annotation_name: 'Lines',
+      annotation: 'The lines that Write puts into Live. Orange lines are not in Live yet, blue ones are. Hold the mouse over a line to read its values. Click to see the lines larger.',
+    }),
+    // From right to left: open the window, then keep it above Live.
+    object('obj-expand', 't b b', [560, 670, 40, 22], 1, ['bang', 'bang']),
+    message('obj-expand-open', 'open', [680, 670, 40, 22]),
+    object('obj-expand-window', 'pcontrol', [740, 670, 60, 22], 1, ['']),
+    expandedWindow(),
     ...DIVIDERS.map(divider),
     ...actions.boxes,
   ];
@@ -258,7 +298,9 @@ export function buildPatcher() {
     line('obj-route', 1, 'obj-browse', 0), line('obj-route', 2, 'obj-lit', 0),
     line('obj-route', 3, 'obj-length', 0), line('obj-length', 0, 'obj-title-length', 0),
     line('obj-route', 4, 'obj-place', 0), line('obj-place', 0, 'obj-write-text', 0),
-    line('obj-route', 5, 'obj-picture', 0), line('obj-picture', 0, 'obj-gate', 1),
+    line('obj-route', 5, 'obj-picture', 0), line('obj-route', 5, 'obj-expanded', 0),
+    line('obj-picture', 0, 'obj-expand', 0), line('obj-expand', 1, 'obj-expand-open', 0), line('obj-expand-open', 0, 'obj-expand-window', 0),
+    line('obj-expand-window', 0, 'obj-expanded', 0), line('obj-expand', 0, 'obj-expanded', 1),
     line('obj-is-starting', 0, 'obj-gate', 0), line('obj-is-ready', 0, 'obj-gate', 0), line('obj-has-ended', 0, 'obj-gate', 0),
     line('obj-button', 0, 'obj-gate', 1),
     line('obj-gate', 0, 'obj-wait', 0), line('obj-gate', 1, 'obj-open', 0), line('obj-gate', 2, 'obj-again', 0),

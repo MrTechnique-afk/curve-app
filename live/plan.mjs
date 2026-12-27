@@ -230,7 +230,24 @@ function slotProblem(track, clip, scene, sceneCount) {
 
 // --- Arrangement clips ---
 
-function planArrangement({ plan, session, live, track, lanes, block }) {
+const MIXER_CONTROL = /^(?:volume|pan|send\d+)$/;
+
+/**
+ * A MIDI track without an instrument has no sound, and so no mixer controls in Live. Live's API still has them,
+ * but there their automation belongs to the clips: it goes when the clip that brought it is removed, as every write does.
+ */
+function withoutSilentMixer(lanes, track, block) {
+  if (track.kind !== 'midi' || !track.silent) return lanes;
+  const isMixer = ({ target }) => MIXER_CONTROL.test(target.key.split('/').slice(1).join('/'));
+  lanes.filter(isMixer).forEach((lane) => {
+    block(lane, `"${track.name}" has no instrument, so Live has no ${lane.target.paramName} to automate there. Add an instrument to the track, then write again.`);
+  });
+  return lanes.filter((lane) => !isMixer(lane));
+}
+
+function planArrangement({ plan, session, live, track, lanes: wanted, block }) {
+  const lanes = withoutSilentMixer(wanted, track, block);
+  if (!lanes.length) return;
   const from = session.destination.startBeat;
   const to = from + session.lengthBeats;
   const { meter } = live;

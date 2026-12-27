@@ -9,10 +9,13 @@ import { addKnob, loadFirst, selectedAutomation } from './web/knobs.mjs';
 import { unpackWrite } from './web/last-write.mjs';
 import { createMapMode } from './web/map-mode.mjs';
 import { pictureOf } from './web/device-picture.mjs';
+import { learnScale } from './web/scales.mjs';
 import { NO_LANES, autoText, autoWaits, isOwnButton, isQuickAction, placeKey, quickChange, settle, whereToSee, writeText, writeWithoutPage } from './web/quick.mjs';
 
 /** How long a page has to take a task. After that it is done here, and the page is refused it. */
 const TAKE_MS = 1500;
+/** When Live is asked again for the texts of a control after it did not answer. */
+const TEXTS_AGAIN_MS = 60 * 1000;
 /** How long a page may work on a task that it took. A write can take several calls of up to 55 seconds each. */
 const DONE_MS = 180 * 1000;
 const PING_MS = 25 * 1000;
@@ -256,7 +259,34 @@ export function createDeviceControl({ store, call, keeper }) {
   let answered = { revision: null, answer: null };
   /** What the device shows: what is chosen, where Write goes, and the lines. `bars` is null when the saved lanes cannot be read. */
   async function settings() {
-    return { ...await savedSettings(), adding: knobs.on };
+    const saved = await savedSettings();
+    readTexts().catch(() => {});
+    return { ...saved, adding: knobs.on };
+  }
+
+  /** The controls whose texts were read, by what is written to. Another Live Set can give the same number to another control. */
+  const textsRead = new Map();
+  let shown = [];
+  let readingTexts = false;
+  /** Asks Live once what each control on the device shows for its values, such as "1.2 kHz". Until then there are percentages. */
+  async function readTexts() {
+    if (readingTexts || running) return;
+    readingTexts = true;
+    try {
+      for (const target of shown) {
+        const key = String(target.writeTarget ?? target.key);
+        const what = [target.key, target.trackName, target.paramName].join('\n');
+        const last = textsRead.get(key);
+        if (target.quantized || (last?.what === what && (last.isDone || Date.now() - last.time < TEXTS_AGAIN_MS))) continue;
+        if (running) return;
+        textsRead.set(key, { what, time: Date.now(), isDone: false });
+        const isNew = learnScale(target, await link.valueTexts(target));
+        textsRead.set(key, { what, time: Date.now(), isDone: true });
+        if (isNew) answered = { revision: null, answer: null };
+      }
+    } finally {
+      readingTexts = false;
+    }
   }
 
   async function savedSettings() {
@@ -270,6 +300,7 @@ export function createDeviceControl({ store, call, keeper }) {
       write: session ? writeText(session, written) || NO_LANES : '',
       picture: session ? pictureOf(session, written) : null,
     };
+    shown = session ? session.lanes.filter((l) => l.on).map((l) => l.target) : [];
     answered = { revision, answer };
     return answer;
   }

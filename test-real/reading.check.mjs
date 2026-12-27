@@ -107,7 +107,7 @@ test('with Lock Envelopes on, the report says that nothing was written and what 
   const report = await link.write(await link.plan(oneLane(target, { kind: 'arrangement', startBeat: 0 })));
   script.live.lockEnvelopes = false;
   assert.equal(report.ok, false);
-  assert.match(report.writes[0].message, /Turn off Options > Lock Envelopes/);
+  assert.match(report.writes[0].message, /check that Lock Envelopes has no tick/);
 });
 
 test('a parameter that cannot be changed, and an unwarped audio clip, are refused before writing', { skip }, async () => {

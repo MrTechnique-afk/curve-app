@@ -14,7 +14,7 @@ const knob = (path, name, more = {}) => ({ path, name, original_name: name, min:
 function objects() {
   return {
     1: { path: 'live_set', tempo: 120, signature_numerator: 4, signature_denominator: 4, tracks: [10], return_tracks: [20], master_track: [30], scenes: [40, 41], loop_start: 8, loop_length: 16 },
-    10: { path: 'live_set tracks 0', name: 'Bass', has_midi_input: 1, is_foldable: 0, is_frozen: 0, devices: [100, 200], mixer_device: [300], clip_slots: [50, 51], arrangement_clips: [70] },
+    10: { path: 'live_set tracks 0', name: 'Bass', has_midi_input: 1, has_audio_output: 1, is_foldable: 0, is_frozen: 0, devices: [100, 200], mixer_device: [300], clip_slots: [50, 51], arrangement_clips: [70] },
     20: { name: 'A-Reverb' }, 30: { name: 'Main' }, 40: { name: 'Intro' }, 41: { name: 7 },
     50: { has_clip: 1, clip: [60] }, 51: { has_clip: 0, clip: [] },
     60: { name: 'Riff', is_midi_clip: 1, loop_start: 0, loop_end: 16, signature_numerator: 4, signature_denominator: 4 },
@@ -288,7 +288,7 @@ test('envelope answers', () => {
   assert.equal(noted.warnings.length, 1);
   assert.deepEqual(oks(read(1, 'envelope "472": re-enabled its automation, which was overridden; envelope "pan": value 5 is outside -1..1; envelope "volume": no')), [true, false, false]);
   assert.deepEqual(oks(read('something went wrong')), [false, false, false]);
-  assert.match(read(0, 'not written to the lane: Live copied no automation, as it does while Options > Lock Envelopes is on; x').lines[0].reason, /Turn off Options > Lock Envelopes/);
+  assert.match(read(0, 'not written to the lane: Live copied no automation, as it does while Options > Lock Envelopes is on; x').lines[0].reason, /check that Lock Envelopes has no tick.*Report a problem/);
 
   const stalled = read(1, 'envelope "pan": the remote script did not answer in time; its points may still have landed; envelopes not written, since the next would wait the same way: "volume"');
   assert.deepEqual(oks(stalled), [true, false, false]);

@@ -485,7 +485,7 @@ test('the device in the User Library starts the installed Curve', async () => {
   };
   const first = run();
   try {
-    await until(() => first.output.includes(`state Running on port ${home.port}`), 'the device runs').catch((error) => { throw new Error(`${error.message}\n${first.output}`); });
+    await until(() => first.output.includes(`Curve runs on port ${home.port}.`), 'the device runs').catch((error) => { throw new Error(`${error.message}\n${first.output}`); });
     assert.equal((await askVersion(home.port)).installed, true);
   } finally { first.child.kill('SIGKILL'); }
   assert.ok(await askVersion(home.port), 'Curve goes on when the device is removed');

@@ -2,6 +2,14 @@
 
 The part for a version is shown in Curve when it offers that version as an update.
 
+## 0.8.1
+
+- After this update, save your Set and open it again. Until then, the device looks as it did before.
+- The lines on the device say more: the name of the knob, how far the line goes, the scale of the knob in its own units, and bar numbers. Hold the mouse over a line to read the bar, the beat and the value there.
+- Click the lines on the device to see them larger, in a small window above Live. It also shows where Write puts them. Open Curve still opens the whole program.
+- The device says "Curve is ready" and no longer a port number. The port is in the Max Console.
+- On a MIDI track without an instrument, Curve now says that Live has no Volume, Pan or Send to automate there, before it changes anything. Before, it wrongly blamed Lock Envelopes.
+
 ## 0.8.0
 
 - After this update, do this once: save your Set, quit Live and open it again. The part of Curve that works inside Live has changed.
