@@ -6,6 +6,7 @@ import { createLink, createHttpCall, createRemoteKeeper, createSoundReader } fro
 import { noteFailures } from '../live/problem-report.mjs';
 import { createSimLive } from '../sim/sim-live.mjs';
 import { COMMAND } from './dom.mjs';
+import { letGo } from './preview.mjs';
 
 const KEY = 'curve-store';
 const SAVE_DELAY_MS = 400;
@@ -24,7 +25,7 @@ export function wantsDemo(place = globalThis.location) {
  */
 export async function connectTransport(note = () => {}) {
   const first = wantsDemo() ? null : await readServerStore();
-  if (first) return { demo: false, sim: null, link: createLink(noteFailures(createHttpCall(), note), { readSoundFile: createSoundReader(), keeper: createRemoteKeeper() }), store: createStore({ initial: first.data, remote: true, unreadable: first.data === null, revision: first.revision, damaged: first.damaged }) };
+  if (first) return { demo: false, sim: null, link: createLink(noteFailures(createHttpCall(), note), { readSoundFile: createSoundReader(), keeper: createRemoteKeeper(), letGo }), store: createStore({ initial: first.data, remote: true, unreadable: first.data === null, revision: first.revision, damaged: first.damaged }) };
   const sim = createSimLive({ clock: () => performance.now() });
   sim.clickParameter('t1/d1/p2');
   return { demo: true, sim, link: createLink(noteFailures((tool, args, options) => sim.call(tool, args, options), note), { readSoundFile: async (id) => sim.soundFile(id) }), store: createStore({ initial: readLocal(), remote: false }) };

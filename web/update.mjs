@@ -1,18 +1,26 @@
 /** The update button in the header, and its dialogs. Curve's server does the work, see install/updater.mjs. */
 import { COMMAND, h, setText, showDialog } from './dom.mjs';
 
-const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+const CHECK_EVERY_MS = 60 * 60 * 1000;
+/** How long the header says that Curve is up to date, before it offers to look again. */
+const SAY_NEWEST_MS = 10000;
 const RESTART_WAIT_MS = 90000;
 const WARN_DAYS = 21;
+const UPDATED = 'curve-updated';
 const NOT_SAVED = `Your latest changes could not be saved, so Curve was not loaded again. Use Session > Export file to keep them, then press ${COMMAND}+R.`;
 
-/** What the header button says, or null when it is not needed. */
-export function buttonText(status, now = Date.now()) {
+/**
+ * What the header button says, or null for a Curve that cannot update itself.
+ * @param {object|null} status the last answer
+ * @param {{now?:number, isLooking?:boolean, isFresh?:boolean}} [more] isFresh: the answer has just come
+ */
+export function buttonText(status, { now = Date.now(), isLooking = false, isFresh = false } = {}) {
   if (!status?.installed) return null;
+  if (isLooking) return 'Checking…';
   if (status.available) return `Update to ${status.latest}`;
   if (status.needsKey) return status.hasKey ? 'Renew update key' : 'Turn on updates';
   if (daysLeft(status, now) <= WARN_DAYS) return 'Renew update key';
-  return null;
+  return isFresh && !status.problem ? 'Up to date' : 'Look for updates';
 }
 
 function daysLeft({ keyExpires }, now = Date.now()) {
@@ -25,22 +33,40 @@ function daysLeft({ keyExpires }, now = Date.now()) {
  */
 export function createUpdates({ button, flush, isBusy }) {
   let status = null;
+  let isLooking = false;
+  let isFresh = false;
+  let freshTimer;
 
   async function check(fresh = false) {
+    isLooking = true;
+    show();
     status = await ask('GET', fresh ? '/update?fresh' : '/update').catch(() => status);
+    isLooking = false;
+    isFresh = true;
+    clearTimeout(freshTimer);
+    freshTimer = setTimeout(() => { isFresh = false; show(); }, SAY_NEWEST_MS);
     show();
   }
 
   function show() {
-    const text = buttonText(status);
+    const text = buttonText(status, { isLooking, isFresh });
     button.hidden = text === null;
-    if (text) setText(button, text);
+    if (!text) return;
+    setText(button, text);
+    // Not `disabled`, which would take the focus away from someone who uses the keyboard.
+    button.setAttribute('aria-disabled', String(isLooking));
+    button.classList.toggle('is-new', status.available && !isLooking);
+    button.title = status.available ? '' : status.problem ?? `This is Curve ${status.version}. Curve also looks for updates by itself.`;
   }
 
   async function open() {
-    if (!status) return;
+    if (!status || isLooking) return;
     if (status.available) await offer();
     else if (status.needsKey || daysLeft(status) <= WARN_DAYS) await askForKey();
+    else {
+      await check(true);
+      if (status.problem) await tell('Look for updates', status.problem);
+    }
   }
 
   async function offer() {
@@ -57,9 +83,11 @@ export function createUpdates({ button, flush, isBusy }) {
     if (answer === 'update') await install();
   }
 
-  async function install() {
-    if (isBusy()) return tell('Update', 'Curve is writing to Live. Wait until it is finished, then update.');
-    if (!await flush()) return tell('Update', NOT_SAVED);
+  /** @param {{isQuiet?:boolean}} [options] isQuiet: nobody pressed the button, so a failure is not worth a dialog. The button stays green */
+  async function install({ isQuiet = false } = {}) {
+    const say = (text) => (isQuiet ? undefined : tell('Update', text));
+    if (isBusy()) return say('Curve is writing to Live. Wait until it is finished, then update.');
+    if (!await flush()) return say(NOT_SAVED);
     // It covers the page, so that nothing is changed or written while Curve is replaced.
     const cover = h('dialog', { class: 'dialog', 'aria-label': 'Updating' }, h('p', { role: 'status', text: `Updating to Curve ${status.latest}. This takes a few seconds.` }));
     cover.addEventListener('cancel', (event) => event.preventDefault());
@@ -69,13 +97,17 @@ export function createUpdates({ button, flush, isBusy }) {
     try {
       const { version } = await ask('POST', '/update', {});
       const runs = await waitFor(version);
-      if (runs && await flush()) { location.reload(); return; }
+      if (runs && await flush()) {
+        try { sessionStorage.setItem(UPDATED, JSON.stringify({ version, notes: status.notes })); } catch { /* then it is not said */ }
+        location.reload();
+        return;
+      }
       cover.remove();
       if (runs) await tell('Update', NOT_SAVED);
-      else await tell('Update', `Curve ${version} did not start, so the version you had goes on. Nothing was lost.`);
+      else await say(`Curve ${version} did not start, so the version you had goes on. Nothing was lost.`);
     } catch (error) {
       cover.remove();
-      await tell('Update', error.message);
+      await say(error.message);
     }
     await check(true);
   }
@@ -102,7 +134,7 @@ export function createUpdates({ button, flush, isBusy }) {
       status = await ask('PUT', '/update/key', { key: answer.trim() });
       show();
       if (status.available) await offer();
-      else await tell('Updates are on', `Curve ${status.version} is the newest version. A button appears here when there is a newer one.`);
+      else await tell('Updates are on', `Curve ${status.version} is the newest version. The button at the top turns green when there is a newer one.`);
     } catch (error) {
       await tell('The key was not saved', error.message);
     }
@@ -111,27 +143,34 @@ export function createUpdates({ button, flush, isBusy }) {
   /** The part about versions in the help. */
   function help() {
     if (!status) return null;
-    const answer = h('span', { role: 'status' });
-    const look = h('button', {
-      type: 'button',
-      onclick: async () => {
-        look.disabled = true;
-        await check(true);
-        look.disabled = false;
-        setText(answer, status.problem ?? (status.available ? `Curve ${status.latest} is ready. Close this help and press Update.` : 'This is the newest version.'));
-      },
-    }, 'Look for updates');
     return [
       h('h3', { text: 'Version' }),
       h('p', { text: `This is Curve ${status.version}.${status.installed ? '' : ' It was not put in place by the installer, so it does not update itself.'}` }),
-      status.installed ? h('p', { class: 'dialog-row' }, look, status.hasKey ? h('button', { type: 'button', onclick: askForKey }, 'Change update key') : null, answer) : null,
+      status.installed ? h('p', { text: 'Curve looks for updates by itself. When there is one, the button at the top turns green and the device in Live says so.' }) : null,
+      status.installed && status.hasKey ? h('p', { class: 'dialog-row' }, h('button', { type: 'button', onclick: askForKey }, 'Change update key')) : null,
     ];
   }
 
   button.addEventListener('click', open);
-  check();
-  setInterval(check, CHECK_EVERY_MS);
+  sayUpdated();
+  check().then(() => (status?.isAutomatic ? install({ isQuiet: true }) : undefined));
+  setInterval(() => check(), CHECK_EVERY_MS);
   return { help };
+}
+
+/** Once, after the page was loaded again by an update. */
+async function sayUpdated() {
+  let done = null;
+  try {
+    done = JSON.parse(sessionStorage.getItem(UPDATED));
+    sessionStorage.removeItem(UPDATED);
+  } catch { /* nothing to say */ }
+  if (!done) return;
+  await showDialog({
+    title: `Curve is now version ${done.version}`,
+    body: [h('p', { text: 'If a Set with the Curve device is open in Live, save it and open it again.' }), done.notes ? readNotes(done.notes) : null],
+    buttons: [{ label: 'Close', value: null, main: true }],
+  });
 }
 
 const tell = (title, text) => showDialog({ title, body: [h('p', { text })], buttons: [{ label: 'Close', value: null, main: true }] });
@@ -168,6 +207,7 @@ async function waitFor(version) {
     await new Promise((resolve) => { setTimeout(resolve, 500); });
     const answer = await ask('GET', '/version').catch(() => null);
     if (answer?.version === version) return true;
+    if (answer?.failed === version) return false;
     // The old version answers again only when the new one did not start.
     if (answer && (gone || Date.now() - from > 45000)) return false;
     gone ||= !answer;

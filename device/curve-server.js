@@ -16,6 +16,7 @@ const parentPid = process.ppid;
 let own = null; // the server this device started
 let port = null; // the port in use, here or in another Curve
 let running = ''; // what the status line says while all is well
+const READY = 'Curve is ready.';
 let state = '';
 let busy = false;
 let wanted = false; // Open Curve was clicked, and Curve has not been opened yet
@@ -28,7 +29,7 @@ function show(text) {
 }
 
 const LENGTHS = [2, 4, 8, 16, 32];
-let lit = null; // the length and Auto, as Curve said last
+let lit = null; // the length, Auto and Preview, as Curve said last
 
 const WRITTEN_MS = 7000;
 let outcome = '';
@@ -58,18 +59,42 @@ function showPicture(picture) {
   max.outlet('picture', 'draw', bars, more, beats);
 }
 
-/** Lights the length that the lanes have, and Auto and Add Knobs while they are on. A click has changed its own button already, so `always` sets all of them. */
+/** The device's files as they were when Live loaded them, because an update replaces them while Live goes on with the old ones. */
+const readOwnFiles = () => ['Curve.amxd', 'curve-picture.js', 'curve-preview.js', 'curve-server.js', 'preview-listener.js'].map((name) => {
+  try { return fs.readFileSync(path.join(__dirname, name)).toString('latin1'); } catch { return null; }
+}).join();
+const loadedFiles = readOwnFiles();
+let seenVersion = null;
+let looksLeft = 0;
+let isReplaced = false;
+
+/** Says in the status line that there is an update, or that Live has to load the device again after one. */
+function showUpdate({ version, update }) {
+  if (seenVersion && version !== seenVersion) looksLeft = 10;
+  seenVersion = version ?? seenVersion;
+  // Curve puts the files in place in the first moments after it has started.
+  if (looksLeft > 0 && !isReplaced) { looksLeft -= 1; isReplaced = readOwnFiles() !== loadedFiles; }
+  const before = running;
+  if (isReplaced) running = 'Curve was updated. Save your Set and open it again to update this device.';
+  else running = update ? `Curve ${update} is out. Click Open Curve to update.` : READY;
+  // What a button has just said stays.
+  if (running !== before && state === before) show(running);
+}
+
+/** Lights the length that the lanes have, and Auto, Preview and Add Knobs while they are on. A click has changed its own button already, so `always` sets all of them. */
 async function showSettings(always = false) {
   const before = JSON.stringify(lit);
   const answer = port && await askServer('GET', '/device/settings').catch(() => null);
   // A Curve from before these lights has no such address, and answers with a text only.
-  if (answer && typeof answer.auto === 'boolean') lit = { bars: answer.bars, auto: answer.auto, write: answer.write, adding: answer.adding === true };
+  if (answer && typeof answer.auto === 'boolean') lit = { bars: answer.bars, auto: answer.auto, preview: answer.preview === true, write: answer.write, adding: answer.adding === true };
   if (answer?.picture !== undefined) showPicture(answer.picture);
+  if (answer) showUpdate(answer);
   if (!always && (acting || waiting.length || JSON.stringify(lit) === before)) return;
   // The lanes were changed or written in Curve's window meanwhile, so what was said about them is out of date.
   if (!always) { question = ''; showOutcome(''); }
   for (const bars of LENGTHS) max.outlet('lit', `bars${bars}`, lit?.bars === bars ? 1 : 0);
   max.outlet('lit', 'auto', lit?.auto ? 1 : 0);
+  max.outlet('lit', 'preview', lit?.preview ? 1 : 0);
   max.outlet('lit', 'knobs', lit?.adding ? 1 : 0);
   max.outlet('place', ...String(lit?.write || ' ').split(' '));
   // Curve's window has lengths for which there is no button here.
@@ -83,7 +108,7 @@ function usePort(next, isShared = false) {
   // The patcher may show that Curve was still starting.
   outcome ||= 'first';
   showOutcome('');
-  running = 'Curve is ready.';
+  running = READY;
   show(running);
 }
 
@@ -347,6 +372,18 @@ max.addHandler('action', (...words) => {
   if (waiting.length < MOST_WAITING) waiting.push(words.join(' '));
   act();
 });
+
+// The rest of the device works without Preview, whatever is wrong with it.
+try {
+  const { listenForPreview } = require('./preview-listener.js');
+  const preview = listenForPreview({
+    port: () => port, say: (...words) => max.outlet('preview', ...words),
+    onProblem: (error) => max.post(`Curve: Preview: ${error.stack}`, max.POST_LEVELS.ERROR),
+  });
+  max.addHandler('preview', (...words) => preview.hear(...words));
+} catch (error) {
+  max.post(`Curve: Preview does not work: ${error.stack}`, max.POST_LEVELS.ERROR);
+}
 
 process.on('disconnect', () => process.exit(0));
 process.on('SIGTERM', () => process.exit(0));

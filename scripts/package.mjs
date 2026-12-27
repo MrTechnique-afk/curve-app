@@ -17,9 +17,10 @@ const FOLDER = 'Curve';
 const WINDOW = 'window/Curve Window.app';
 const DIRECTORIES = ['engine', 'live', 'remote-script', 'sim', 'vendor', 'web'];
 const FILES = [
-  'server.mjs', 'device-control.mjs', 'remote-script.mjs', 'report-log.mjs', 'sound-file.mjs', 'package.json', 'Start Curve.command', 'Start Curve.bat',
-  'device/curve-server.js', 'device/curve-picture.js', 'device/find-curve.js', 'device/launch.mjs', 'device/package.json',
+  'server.mjs', 'device-control.mjs', 'preview-control.mjs', 'remote-script.mjs', 'report-log.mjs', 'sound-file.mjs', 'package.json', 'Start Curve.command', 'Start Curve.bat',
+  'device/curve-server.js', 'device/curve-picture.js', 'device/curve-preview.js', 'device/find-curve.js', 'device/launch.mjs', 'device/package.json', 'device/preview-listener.js',
   'install/key-store.mjs', 'install/program.mjs', 'install/start.mjs', 'install/unzip.mjs', 'install/updater.mjs',
+  'scripts/check-preview.mjs',
 ];
 // Packed as .txt, because a Mac or PC without a Markdown app cannot open .md with a double-click.
 const DOCUMENTS = ['INSTALL', 'README', 'LICENSES'];

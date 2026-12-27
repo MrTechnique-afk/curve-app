@@ -2,6 +2,18 @@
 
 The part for a version is shown in Curve when it offers that version as an update.
 
+## 0.8.3
+
+- After this update, save your Set and open it again. Until then, the device looks as it did before.
+- Preview is new, on the device and beside Write in the window. While Live plays, the knobs follow your lines, and nothing is written. Reroll or change a line and you hear it at once. Press Write to keep it. Press Preview again, and every knob is back at its own value.
+- Preview needs the Curve device in the Set, because the device moves the knobs. It can move 32 lanes.
+- Preview turns Auto off, and Auto turns Preview off, because Auto writes each change.
+- Preview has only been tested with a simulated Live so far, not in the real one. Try it in a copy of a Set first. It is off until you press it, and the rest of Curve works without it.
+- Updates have one place, at the top of Curve's window. It looks for a new version, says when Curve is up to date, and turns green when there is an update.
+- Curve looks for updates by itself when it starts, when the device loads, and once an hour. Nothing waits for it.
+- When you open the Curve app and there is an update, Curve installs it by itself and says which version it is now. It does this only when Curve was not running yet, so never while a Set with the Curve device is open. If the update does not work, the version you had goes on.
+- The device says when there is an update. After one, it says when the Set has to be opened again.
+
 ## 0.8.2
 
 - After this update, save your Set and open it again. Until then, the device looks as it did before.

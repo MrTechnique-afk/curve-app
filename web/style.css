@@ -5,7 +5,7 @@
   --edge: #8a8a8a; --edge-soft: #b0b0b0; --text: #1b1b1b; --text-soft: #4a4a4a;
   --plot: #f4f4f4; --outside: #e2e2e2; --grid: #e0e0e0; --grid-bar: #bcbcbc;
   --line: #c2410c; --lock: #1f6f93; --lock-fill: rgb(31 111 147 / 14%); --lock-text: #14526e;
-  --main: #2b2b2b; --main-text: #fff; --focus: #111;
+  --main: #2b2b2b; --main-text: #fff; --focus: #111; --new: #2b7a1c; --new-text: #fff;
   --lane-1: #c2410c; --lane-2: #2b7a1c; --lane-3: #b5246f; --lane-4: #7a6500; --lane-5: #6a45c9; --lane-6: #0b7564; --lane-7: #c22f39; --lane-8: #56721c;
   --range-fill: rgb(0 0 0 / 7%);
   --head: 240px; --ruler: 22px; --fit-height: 72px; --lane-height: var(--fit-height);
@@ -16,7 +16,7 @@
   --edge: #6e6e6e; --edge-soft: #4b4b4b; --text: #ececec; --text-soft: #b9b9b9;
   --plot: #1d1d1d; --outside: #2a2a2a; --grid: #2b2b2b; --grid-bar: #454545;
   --line: #ff9d3f; --lock: #58b4d8; --lock-fill: rgb(88 180 216 / 17%); --lock-text: #8fd0ea;
-  --main: #e2e2e2; --main-text: #161616; --focus: #fff;
+  --main: #e2e2e2; --main-text: #161616; --focus: #fff; --new: #7bcb66; --new-text: #161616;
   --lane-1: #ff9d3f; --lane-2: #7bcb66; --lane-3: #f283b6; --lane-4: #e0cb4c; --lane-5: #b49cf6; --lane-6: #47cdb0; --lane-7: #ff8074; --lane-8: #b4d485;
   --range-fill: rgb(255 255 255 / 8%);
 }
@@ -54,6 +54,10 @@ input[type="range"] { width: 100%; height: 18px; margin: 0; accent-color: var(--
 button:hover:not(:disabled) { border-color: var(--text); }
 button:active:not(:disabled), button[aria-pressed="true"], button[aria-expanded="true"] { background: var(--control-on); color: var(--control-on-text); }
 button.main { background: var(--main); color: var(--main-text); border-color: var(--main); font-weight: 600; }
+/* It keeps its width while its words change, so that nothing beside it moves. */
+#update { min-width: 126px; }
+#update[aria-disabled="true"] { color: var(--text-soft); }
+#update.is-new { background: var(--new); color: var(--new-text); border-color: var(--new); font-weight: 600; }
 .lock-toggle[aria-pressed="true"] { background: var(--lock); border-color: var(--lock); color: var(--plot); }
 :disabled { opacity: .5; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

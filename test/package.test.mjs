@@ -90,7 +90,7 @@ function deviceCopy(name, firstPort) {
   mkdirSync(api, { recursive: true });
   writeFileSync(path.join(api, 'index.js'),
     `module.exports = { POST_LEVELS: { ERROR: 'error' }, post: (t) => console.log('post ' + t), outlet: (...a) => console.log(a.join(' ')), addHandler() {} };`);
-  for (const file of ['package.json', 'device-control.mjs', 'remote-script.mjs', 'report-log.mjs', 'sound-file.mjs']) cpSync(path.join(ROOT, file), path.join(root, file));
+  for (const file of ['package.json', 'device-control.mjs', 'preview-control.mjs', 'remote-script.mjs', 'report-log.mjs', 'sound-file.mjs']) cpSync(path.join(ROOT, file), path.join(root, file));
   for (const folder of ['engine', 'install', 'live', 'remote-script', 'sim', 'vendor', 'web']) cpSync(path.join(ROOT, folder), path.join(root, folder), { recursive: true });
   // Other ports, so that a Curve already running on this computer does not take part.
   for (const file of ['server.mjs', 'device/find-curve.js']) {
@@ -130,6 +130,18 @@ test('two devices share one server, and the second takes over when the first goe
   await until(() => !isShared(other) && other.output.trim().endsWith('state Curve is ready.'), 'the other device takes over');
   assert.equal((await fetch(`http://127.0.0.1:${lastPort(other)}/`)).status, 200);
   other.child.kill('SIGTERM');
+});
+
+test('the device works when a Preview file is missing or broken', async () => {
+  for (const [name, port, spoil] of [['no-preview', 43390, (file) => rmSync(file)], ['bad-preview', 43400, (file) => writeFileSync(file, 'this is no script')]]) {
+    const root = deviceCopy(name, port);
+    spoil(path.join(root, 'device/preview-listener.js'));
+    const device = startDevice(root);
+    await until(() => /^state Curve is ready/m.test(device.output), 'Curve is ready');
+    assert.match(device.output, /^post Curve: Preview does not work/m);
+    assert.equal((await fetch(`http://127.0.0.1:${lastPort(device)}/`)).status, 200);
+    device.child.kill('SIGTERM');
+  }
 });
 
 test('the device says so when files are missing', async () => {

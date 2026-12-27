@@ -9,9 +9,11 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createDeviceControl } from './device-control.mjs';
+import { parse } from './engine/session.mjs';
 import { confirmVersion, defaultDataDir, placeDevice, placeScript, versionOf } from './install/program.mjs';
 import { UpdateError, createUpdater, switchTo } from './install/updater.mjs';
 import { MAX_TIMEOUT_MS, checkCall, httpError } from './live/api.mjs';
+import { createPreview } from './preview-control.mjs';
 import { createKeeper, isOriginal } from './live/originals.mjs';
 import { createScriptClient } from './remote-script.mjs';
 import { readReportFacts } from './report-log.mjs';
@@ -19,6 +21,8 @@ import { SoundError, findSound } from './sound-file.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const ADDRESS = '127.0.0.1';
+/** How long after its start Curve may install an update by itself. */
+const AUTOMATIC_MS = 60 * 1000;
 const FIRST_PORT = 3360;
 const PORTS_TO_TRY = 10;
 /** In the background Curve has no window to close, so it stops when nothing has asked for it for this long. */
@@ -31,6 +35,7 @@ const MAX_LIVE_BYTES = 2 * 1024 * 1024;
 const MAX_ORIGINALS_BYTES = 16 * 1024 * 1024;
 /** The oldest automation from before Curve is forgotten when the file gets larger. */
 const MOST_KEPT_BYTES = 8 * 1024 * 1024;
+const MAX_PREVIEW_BYTES = 16 * 1024 * 1024;
 const MAX_STORE_BYTES = 64 * 1024 * 1024;
 const FOLDERS = ['web', 'engine', 'live', 'sim', 'vendor'];
 const TYPES = {
@@ -59,7 +64,7 @@ class HttpError extends Error {
  *   `background`: this process is only for the server and may end itself
  * @returns {Promise<{port:number, url:string, close:() => Promise<void>}>}
  */
-export async function startServer({ port, open = false, liveUrl, dataDir = defaultDataDir(), github, background = false } = {}) {
+export async function startServer({ port, open = false, liveUrl, dataDir = defaultDataDir(), github, background = false, fromLive = false } = {}) {
   let idle = 0;
   const context = {
     script: createScriptClient({ url: liveUrl ?? process.env.CURVE_LIVE_URL }),
@@ -68,10 +73,14 @@ export async function startServer({ port, open = false, liveUrl, dataDir = defau
     dataDir,
     background,
     updating: false,
+    fromLive,
+    startedAt: Date.now(),
+    deviceSeen: false,
     live: { running: 0, last: 0, closed: false },
   };
   context.originals = keepInFile(dataDir);
-  context.device = createDeviceControl({ store: context.store, call: callFor(context), keeper: context.originals });
+  context.preview = createPreview({ call: callFor(context) });
+  context.device = createDeviceControl({ preview: context.preview, store: context.store, call: callFor(context), keeper: context.originals });
   const server = http.createServer((request, response) => {
     idle = 0;
     answer(request, response, context).catch((error) => sendError(response, error));
@@ -137,20 +146,21 @@ async function answer(request, response, context) {
   const tool = /^\/live\/([a-z-]+)$/.exec(pathname)?.[1];
   if (tool && request.method !== 'GET' && request.method !== 'HEAD') {
     allowMethods(request, ['POST']);
-    await passToLive(request, response, { tool, timeout: searchParams.get('timeoutMs'), repeated: searchParams.has('repeated'), script: context.script, live: context.live });
+    await passToLive(request, response, { tool, timeout: searchParams.get('timeoutMs'), repeated: searchParams.has('repeated'), context });
   } else if (pathname === '/store') {
     allowMethods(request, ['GET', 'PUT']);
     await handleStore(request, response, context.store);
   } else if (pathname === '/version') {
     allowMethods(request, ['GET']);
-    sendJson(response, 200, { version: context.updater.version, installed: context.updater.installed, pid: process.pid });
+    sendJson(response, 200, { version: context.updater.version, installed: context.updater.installed, pid: process.pid, ...(context.failed && { failed: context.failed }) });
   } else if (pathname === '/update') {
     allowMethods(request, ['GET', 'POST']);
     if (request.method === 'GET') {
       refuseCrossSite(request);
       // Only a page that has loaded asks this, so this version works.
       keepVersion(context);
-      sendJson(response, 200, await context.updater.check({ fresh: searchParams.has('fresh') }));
+      const status = await context.updater.check({ fresh: searchParams.has('fresh') });
+      sendJson(response, 200, { ...status, isAutomatic: await isAutomatic(status, context) });
     } else await handleUpdate(request, response, context);
   } else if (pathname === '/update/key') {
     allowMethods(request, ['PUT', 'DELETE']);
@@ -176,8 +186,11 @@ async function answer(request, response, context) {
     refuseCrossSite(request);
     if (request.method === 'POST') await changeOriginals(await readJson(request, MAX_ORIGINALS_BYTES), context.originals);
     sendJson(response, 200, { originals: await context.originals.list() });
+  } else if (pathname === '/preview' || pathname.startsWith('/preview/')) {
+    await handlePreview(request, response, { action: pathname.slice('/preview/'.length), preview: context.preview });
   } else if (pathname === '/device' || pathname.startsWith('/device/')) {
-    await handleDevice(request, response, { action: pathname.slice('/device/'.length), searchParams, device: context.device });
+    await handleDevice(request, response, { action: pathname.slice('/device/'.length), searchParams, device: context.device, updater: context.updater });
+    if (pathname === '/device/settings') context.deviceSeen = true;
   } else if (pathname === '/quit') {
     allowMethods(request, ['POST']);
     refuseCrossSite(request);
@@ -277,12 +290,22 @@ function sendError(response, error) {
 // --- Updates ---
 
 /** Answers when the new version is on the disk. The change to it follows, and the page waits for that. */
+/**
+ * Whether the page may install the update without a click: only right after the Curve app has started Curve. A Curve device
+ * that is loaded in Live keeps Curve running, so there is none then, and no Set has to be opened again.
+ */
+async function isAutomatic({ available, needsInstaller, latest }, { background, fromLive, deviceSeen, startedAt, updating, updater }) {
+  return available && !needsInstaller && background && !fromLive && !deviceSeen && !updating
+    && Date.now() - startedAt < AUTOMATIC_MS && !await updater.wasTried(latest);
+}
+
 async function handleUpdate(request, response, context) {
   refuseCrossSite(request);
   await readJson(request, 100);
   if (!context.background) throw new HttpError(409, 'This Curve was not started by the Curve app, so it cannot update itself. Close it, open the Curve app, then try again.');
   if (context.updating) throw new HttpError(409, 'An update is already being made.');
   context.updating = true;
+  context.failed = null;
   let version;
   try {
     version = await context.updater.fetchLatest();
@@ -315,6 +338,8 @@ async function replaceSelf(version, context) {
     if (await switchTo(dataDir, version, { port, release: stopListening, takeBack: listenAgain })) process.exit(0);
     console.error(`Curve ${version} did not start, so ${context.updater.version} goes on.`);
     live.closed = false;
+    // The page waits for an answer to this.
+    context.failed = version;
   } catch (error) {
     // Curve may no longer answer on its port. The app and the device start it again.
     console.error(error);
@@ -325,26 +350,28 @@ async function replaceSelf(version, context) {
 
 // --- Live ---
 
-async function passToLive(request, response, { tool, timeout, repeated, script, live }) {
+async function passToLive(request, response, { tool, timeout, repeated, context }) {
   refuseCrossSite(request);
   const args = await readJson(request, MAX_LIVE_BYTES);
   const refusal = checkCall(tool, args);
   if (refusal) throw new HttpError(403, refusal);
   const asked = Math.round(Number(timeout));
   const timeoutMs = asked >= 1 ? Math.min(asked, MAX_TIMEOUT_MS) : MAX_TIMEOUT_MS;
-  const answered = await askLive({ tool, args, timeoutMs, repeated, script, live });
+  const answered = await askLive({ tool, args, timeoutMs, repeated, context });
   sendJson(response, answered.status, answered.body);
 }
 
-async function askLive({ tool, args, timeoutMs, repeated, script, live }) {
+async function askLive({ tool, args, timeoutMs, repeated, context: { script, live, preview } }) {
   if (live.closed) throw new HttpError(503, 'Curve is being updated. Try again in a moment.');
   live.running += 1;
   try {
+    await preview.before(tool);
     return await script.ask(tool, args, timeoutMs);
   } catch (error) {
     if (!error.errorCode) throw error;
     throw new HttpError(error.errorCode === 'timeout' ? 504 : 502, error.message, error.errorCode);
   } finally {
+    preview.after(tool);
     live.running -= 1;
     // The page asks these all the time, also when nothing is being written: every few seconds whether Live is there,
     // in map mode three times a second which control is selected, and, marked as repeated, where Live is playing.
@@ -358,10 +385,9 @@ function callFor(context) {
   return async (tool, args, { timeoutMs = 30000, repeated = false } = {}) => {
     const refusal = checkCall(tool, args);
     if (refusal) throw new HttpError(403, refusal);
-    const { script, live } = context;
     let answered;
     try {
-      answered = await askLive({ tool, args, timeoutMs, repeated, script, live });
+      answered = await askLive({ tool, args, timeoutMs, repeated, context });
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
       answered = { status: error.status, body: { error: error.message, errorCode: error.errorCode } };
@@ -373,7 +399,7 @@ function callFor(context) {
 
 // --- The buttons on the device ---
 
-async function handleDevice(request, response, { action, searchParams, device }) {
+async function handleDevice(request, response, { action, searchParams, device, updater }) {
   refuseCrossSite(request);
   if (action === 'events') {
     allowMethods(request, ['GET']);
@@ -391,7 +417,7 @@ async function handleDevice(request, response, { action, searchParams, device })
     sendJson(response, 200, { ok: true });
   } else if (action === 'settings') {
     allowMethods(request, ['GET']);
-    sendJson(response, 200, await device.settings());
+    sendJson(response, 200, { ...await device.settings(), version: updater.version, update: updater.newer() });
   } else if (action === 'take' || action === 'done') {
     allowMethods(request, ['POST']);
     const { id, ok, outcome, text, key } = await readJson(request, 10000);
@@ -404,6 +430,40 @@ async function handleDevice(request, response, { action, searchParams, device })
     if (!device.isAction(wanted)) throw new HttpError(400, 'This Curve does not know that button. Update Curve.');
     sendJson(response, 200, await device.run(wanted, { sure: typeof sure === 'string' ? sure : undefined }));
   } else throw new HttpError(404, 'There is no such file.');
+}
+
+// --- Preview ---
+
+async function handlePreview(request, response, { action, preview }) {
+  refuseCrossSite(request);
+  if (action === 'events') {
+    allowMethods(request, ['GET']);
+    response.writeHead(200, { ...SAFETY_HEADERS, 'content-type': 'text/event-stream; charset=utf-8' });
+    preview.listen(response);
+  } else if (action === 'device') {
+    allowMethods(request, ['POST']);
+    preview.hear(await readJson(request, 1000));
+    sendJson(response, 200, { ok: true });
+  } else if (action === 'hold') {
+    allowMethods(request, ['POST']);
+    await readJson(request, 1000);
+    await preview.hold();
+    sendJson(response, 200, { ok: true });
+  } else if (action === '') {
+    allowMethods(request, ['GET', 'POST']);
+    if (request.method === 'GET') { sendJson(response, 200, preview.state()); return; }
+    sendJson(response, 200, await changePreview(await readJson(request, MAX_PREVIEW_BYTES), preview));
+  } else throw new HttpError(404, 'There is no such file.');
+}
+
+/** `on` turns it on or off. Without it, `session` replaces the lanes of a Preview that is on. `alone`: then only requests that say so too can replace them. */
+async function changePreview({ on, session: raw, written = [], alone = false }, preview) {
+  if (on === false) return preview.stop();
+  const { session } = raw ? parse(raw) : {};
+  if (!session || !Array.isArray(written)) throw new HttpError(400, 'These are no lanes that Curve can play.');
+  if (on === true) return preview.start(session, written, { alone });
+  await preview.follow(session, written, { alone });
+  return { ok: true, ...preview.state() };
 }
 
 // --- Files ---
@@ -613,6 +673,7 @@ if (await isRunDirectly()) {
     const { url } = await startServer({
       open: process.argv.includes('--open'),
       background: process.argv.includes('--background'),
+      fromLive: process.argv.includes('--from-live'),
       port: process.argv.includes('--port') ? Number(process.argv[process.argv.indexOf('--port') + 1]) : undefined,
     });
     console.log(`Curve is running at ${url}\nKeep this window open while you use Curve. To stop, press Ctrl+C.`);

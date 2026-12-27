@@ -51,7 +51,8 @@ test('from nothing: knobs that are clicked in Live become lanes, and the next bu
   await until(async () => (await saved()).session?.lanes.length === 1);
   sim.clickParameter('t1/d1/p3');
   await until(async () => (await saved()).session.lanes.length === 2);
-  assert.match((await adding()).text, /2 lanes\. Not written yet\. Click more knobs/);
+  // The words come a moment after the lane is saved.
+  await until(async () => /2 lanes\. Not written yet\. Click more knobs/.test((await adding()).text));
   assert.match((await press('drift')).text, /^Drift: 2 lanes changed/);
   assert.equal((await adding()).on, false);
   assert.equal((await press('write')).ok, true);

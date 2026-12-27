@@ -13,19 +13,19 @@ import { allLocked, doubleSpeed, editPoints, halfSpeed, oppositePairs, swapLines
 import { count, nameOf, readReport } from './format.mjs';
 import { packWrite } from './last-write.mjs';
 
-/** The words that the device may send. The last four below are not changes to the lanes, so whoever runs this handles them. */
+/** The words that the device may send. The last five below are not changes to the lanes, so whoever runs this handles them. */
 export const QUICK_METHODS = ['together', 'drift', 'arcs', 'steps', 'wander', 'pulses', 'motif'];
 export const QUICK_BARS = [2, 4, 8, 16, 32];
 const CHANGES = ['reroll', 'vary', 'swap', 'opposites', 'slower', 'faster'];
 /** The names that the device's buttons have in Live. Tested against device/build-amxd.mjs. */
 export const OWN_BUTTONS = new Set(['Open Curve', 'Add Knobs', 'Together', 'Drift', 'Arcs', 'Steps', 'Wander', 'Pulses', 'Riff',
-  'Reroll', 'Vary', 'Swap', 'Opposites', 'Half Speed', 'Double Speed', 'Undo', '2 Bars', '4 Bars', '8 Bars', '16 Bars', '32 Bars', 'Write', 'Auto Write']);
+  'Reroll', 'Vary', 'Swap', 'Opposites', 'Half Speed', 'Double Speed', 'Undo', '2 Bars', '4 Bars', '8 Bars', '16 Bars', '32 Bars', 'Write', 'Auto Write', 'Preview']);
 
 /** Clicking a button on the Curve device can select it in Live. */
 export const isOwnButton = ({ deviceName, paramName }) => deviceName === 'Curve' && OWN_BUTTONS.has(paramName);
 
 export const isQuickAction = (action) => typeof action === 'string'
-  && [...QUICK_METHODS, ...CHANGES, ...QUICK_BARS.map((bars) => `bars ${bars}`), 'undo', 'write', 'auto', 'knobs'].includes(action);
+  && [...QUICK_METHODS, ...CHANGES, ...QUICK_BARS.map((bars) => `bars ${bars}`), 'undo', 'write', 'auto', 'preview', 'knobs'].includes(action);
 
 export const NO_LANES = 'There are no lanes yet. Press Add Knobs, then click the knobs in Live that you want to automate.';
 /**
@@ -142,6 +142,9 @@ export function writeText(session, written) {
     : on.length === 1 ? 'This lane is only in Curve.' : `These ${on.length} lanes are only in Curve.`;
   return `${what} Write puts ${missing === 1 ? 'it' : 'them'} into ${to}.`;
 }
+
+/** The ids of the lanes whose line is in Live as it is. @param {{place:string, points:Map<string, object[]|null>}|null} written the last write */
+export const writtenIds = (session, written) => (written?.place === placeKey(session) ? session.lanes.filter((l) => written.points.get(l.id) === l.points).map((l) => l.id) : []);
 
 /** How to look at what was written, in Live. */
 export const whereToSee = ({ destination }) => (destination.kind === 'session'

@@ -88,10 +88,13 @@ trust, click **More info**, then **Run anyway**.
 ### Updates (Mac)
 
 Curve looks for new versions in its public repository on GitHub. You do not need an account or a key.
+It does so by itself when it starts, when the device loads in Live, and once an hour. **Look for updates** at the top of its
+window does it at once. Otherwise nothing is installed until you press the button. Only when you
+open the Curve app and Curve was not running yet, it installs a waiting update by itself.
 
 Some updates also change the part of Curve that works inside Live. Curve then asks you to restart Live.
 
-When there is a new version, the button says **Update to** and its number. One click downloads it, starts it and reloads
+When there is a new version, the button turns green and says **Update to** and its number, and the device in Live says so too. One click downloads it, starts it and reloads
 the window. If the new version does not start, the one before it goes on. If it starts but stops again before its page opened,
 Curve uses the one before it the next time. Curve copies
 your saved sessions to the **backups** folder beside them at every change of version. You can also go back by hand: open the installer of an earlier version.

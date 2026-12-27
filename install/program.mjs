@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 /** The Curve folder that this file belongs to. */
 export const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-export const DEVICE_FILES = ['Curve.amxd', 'curve-picture.js', 'curve-server.js', 'find-curve.js', 'package.json'];
+export const DEVICE_FILES = ['Curve.amxd', 'curve-picture.js', 'curve-preview.js', 'curve-server.js', 'find-curve.js', 'package.json', 'preview-listener.js'];
 const VERSION = /^\d+\.\d+\.\d+$/;
 
 export function defaultDataDir() {

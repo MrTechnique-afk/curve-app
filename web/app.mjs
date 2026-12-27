@@ -32,11 +32,12 @@ import { createLineChoice, lineRecipe, LINES, watchSelected } from './line-choic
 import { connectMapMode } from './map-mode.mjs';
 import { chooseTargets } from './picker.mjs';
 import { choosePreset } from './preset-picker.mjs';
+import { createPagePreview } from './preview.mjs';
 import { askFollow } from './follow.mjs';
 import { listenToDevice, stepsWithoutPage, stopAdding } from './device-tasks.mjs';
 import { clipToFit, loadFirst, selectedAutomation, startingRecipe } from './knobs.mjs';
 import { createTails } from './tails.mjs';
-import { NO_LANES, autoText, autoWaits, isOwnButton, placeKey, quickChange, readCandidates, targetText, whereToSee, writeText } from './quick.mjs';
+import { NO_LANES, autoText, autoWaits, isOwnButton, placeKey, quickChange, readCandidates, targetText, whereToSee, writeText, writtenIds } from './quick.mjs';
 import { chooseSongParts } from './song-parts.mjs';
 import { outcomeOf, variationsReport, writeVariations } from './variations.mjs';
 import { recordKnob } from './record.mjs';
@@ -1492,9 +1493,35 @@ function switchAuto(on) {
   setUi({ autoWrite: on, autoPlace: placeKey(current()) });
   clearTimeout(writeTimer);
   const text = autoText(on, current());
+  // Auto writes each change, so there would be nothing left to preview.
+  if (on && preview.on) preview.stop().catch(sayError);
   say(text, true);
   return text;
 }
+// --- Preview ---
+
+const preview = createPagePreview({
+  onChange({ on, text, hasSwitched }) {
+    // While it is on, its text stands beside Write.
+    if (hasSwitched) say(on ? '' : text, true);
+    render();
+  },
+});
+
+/** @returns {Promise<{ok:boolean, text:string}>} */
+async function switchPreview() {
+  if (preview.on) return preview.stop();
+  const answer = await preview.start(current(), writtenIds(current(), written));
+  if (answer.ok && ui.autoWrite) {
+    setUi({ autoWrite: false });
+    clearTimeout(writeTimer);
+    say('Write every change is off now, so that you can listen first.', true);
+    return { ...answer, text: `${answer.text} Auto is off now.` };
+  }
+  if (!answer.ok) say(answer.text, true);
+  return answer;
+}
+
 /** Writing every change goes on at the present place. */
 const autoHere = () => { ui = { ...ui, autoPlace: placeKey(current()) }; };
 
@@ -2233,7 +2260,8 @@ function render() {
   setText($('write'), writing ? 'Writing…' : on ? `Write ${count(on, 'lane')}` : 'Write');
   // It is never off, so that every press gets an answer.
   $('write').classList.toggle('busy', busy);
-  setText($('write-state'), writeState());
+  press($('preview'), preview.on);
+  setText($('write-state'), preview.on && !writing ? `${preview.text} ${writeState()}` : writeState());
   renderLanes();
   renderLineChoice();
   lookForGaps();
@@ -2377,6 +2405,7 @@ function laneView() {
 function renderLanes() {
   const host = $('lanes');
   checkSelection();
+  preview.show(session, writtenIds(session, written));
   const ids = new Set(session.lanes.map((l) => l.id));
   for (const [id, view] of views) if (!ids.has(id)) { view.destroy(); views.delete(id); }
   const has = session.lanes.length > 0;
@@ -2617,6 +2646,7 @@ function connectControls() {
   $('snap').addEventListener('change', () => setUi({ snap: $('snap').checked }));
   $('snap-grid').addEventListener('change', () => setUi({ grid: GRIDS[Number($('snap-grid').value)].beats, snap: true }));
   $('vary-amount').addEventListener('input', () => setUi({ varyAmount: Number($('vary-amount').value) }));
+  $('preview').addEventListener('click', () => switchPreview().catch(sayError));
   $('auto-write').addEventListener('change', () => switchAuto($('auto-write').checked));
   $('write-first').addEventListener('change', () => setUi({ writeFirst: $('write-first').checked }));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyLook);
@@ -2763,6 +2793,7 @@ async function runFromDevice({ action, target, sure }) {
   if (action === 'auto') {
     return { ok: true, text: switchAuto(!ui.autoWrite) };
   }
+  if (action === 'preview') return switchPreview();
   if (action === 'load') {
     const ok = await loadSelected();
     return { ok, text: ok ? $('message').textContent : '' };
@@ -2914,7 +2945,8 @@ async function start() {
     onChange: followClick,
   });
   if (!current().lanes.length && savedSessions.some((s) => s.kept)) say('Lanes that you did not save are under Session > Open.', true);
-  if (!transport.demo) listenToDevice({ run: runFromDevice, flush: () => store.flush(), onSaved: loadIfChanged, onAdding: (on) => mapMode.setDevice(on) });
+  if (!transport.demo) listenToDevice({ run: runFromDevice, flush: () => store.flush(), onSaved: loadIfChanged, onAdding: (on) => mapMode.setDevice(on), onPreview: preview.setState });
+  $('preview').hidden = transport.demo;
   if (transport.demo && firstVisit) await addExample().catch(sayError);
   scheduleCheck();
 }

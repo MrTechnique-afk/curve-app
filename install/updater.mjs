@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, renameSync } from 'node:fs';
-import { chmod, mkdir } from 'node:fs/promises';
+import { chmod, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   ROOT, addVersion, backUpSessions, compareVersions, isInstalled, isVersion, placeDevice, readCurrent, removeOldVersions, setCurrent, versionFolder, versionOf, withLock, writeSafely,
@@ -23,6 +23,8 @@ export const KEY_PAGE = `https://github.com/settings/personal-access-tokens/new?
 /** Asks for a file's content instead of a description of it. */
 const RAW = 'application/vnd.github.raw+json';
 const KEEP_ANSWER_MS = 60 * 60 * 1000;
+/** Without internet the answer is a problem, and Curve asks again sooner. */
+const KEEP_PROBLEM_MS = 5 * 60 * 1000;
 const MAX_ZIP_BYTES = 20 * 1024 * 1024;
 const START_WAIT_MS = 30000;
 
@@ -42,6 +44,8 @@ export function createUpdater({ dataDir, root = ROOT, github = process.env.CURVE
   const version = versionOf(root);
   const installed = isInstalled(root, dataDir);
   let known = null;
+  let looking = false;
+  const isOld = () => !known || Date.now() - known.at > (known.problem ? KEEP_PROBLEM_MS : KEEP_ANSWER_MS);
 
   const readKey = () => keys.read().catch((error) => {
     console.error(error);
@@ -75,7 +79,7 @@ export function createUpdater({ dataDir, root = ROOT, github = process.env.CURVE
     let key = null;
     // A Curve that cannot update itself has no reason to use the internet.
     if (!installed) known = { at: Date.now(), release: null, keyExpires: null };
-    else if (!known || fresh || Date.now() - known.at > KEEP_ANSWER_MS) {
+    else if (fresh || isOld()) {
       known = await readKey().then((found) => { key = found; return askGithub(found); }).catch((error) => {
         if (!(error instanceof UpdateError)) console.error(error);
         return {
@@ -92,6 +96,19 @@ export function createUpdater({ dataDir, root = ROOT, github = process.env.CURVE
       notes: release?.notes ?? '', page: release?.page ?? null, needsInstaller: release !== null && !release.zip,
       hasKey: key !== null, needsKey, keyPage: KEY_PAGE, keyExpires, ...(problem && { problem }),
     };
+  }
+
+  /**
+   * The newer version that is known now, or null. It never waits: when the last answer is old, GitHub is asked meanwhile.
+   * The device in Live asks this every few seconds.
+   */
+  function newer() {
+    if (installed && !looking && isOld()) {
+      looking = true;
+      check().catch((error) => console.error(error)).finally(() => { looking = false; });
+    }
+    const latest = known?.release?.version;
+    return latest && compareVersions(latest, version) > 0 ? latest : null;
   }
 
   /** Keeps a key only after GitHub has accepted it. */
@@ -111,6 +128,10 @@ export function createUpdater({ dataDir, root = ROOT, github = process.env.CURVE
     known = null;
   }
 
+  const triedFile = path.join(dataDir, 'program', 'tried.json');
+  /** Whether this version was already put in place once. If it then did not start, it is not installed by itself again. */
+  const wasTried = (wanted) => readFile(triedFile, 'utf8').then((text) => JSON.parse(text).version === wanted, () => false);
+
   /** Downloads the newest version and puts it beside this one. It does not start it. @returns {Promise<string>} its version */
   async function fetchLatest() {
     if (!installed) throw new UpdateError('This Curve was not put in place by the installer, so it cannot update itself. Run the Curve installer once.');
@@ -126,10 +147,11 @@ export function createUpdater({ dataDir, root = ROOT, github = process.env.CURVE
     const files = readZip(zip);
     if (!canRun(files)) throw new UpdateError(`Curve ${release.version} needs its installer. Download Curve-${release.version}.pkg from the releases of the curve-app repository on GitHub, and open it.`);
     await addVersion(dataDir, release.version, (folder) => unpack(files, folder));
+    await writeSafely(triedFile, JSON.stringify({ version: release.version }));
     return release.version;
   }
 
-  return { version, installed, check, fetchLatest, setKey, removeKey };
+  return { version, installed, check, newer, wasTried, fetchLatest, setKey, removeKey };
 }
 
 /** "2027-12-01 09:00:00 UTC", or with "-0500" at the end. @returns {string|null} */
@@ -219,13 +241,13 @@ export function readUpdate(value, fileUrl) {
 // --- Starting a version ---
 
 /** Starts the server of an installed version, separate from this process. */
-export function startVersion(dataDir, version, { node = process.execPath, port } = {}) {
+export function startVersion(dataDir, version, { node = process.execPath, port, fromLive = false } = {}) {
   mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, 'curve.log');
   // The log before is where a version that stopped says why.
   try { renameSync(file, path.join(dataDir, 'curve-before.log')); } catch { /* the first start */ }
   const log = openSync(file, 'w');
-  const child = spawn(node, [path.join(versionFolder(dataDir, version), 'server.mjs'), '--background', ...(port ? ['--port', String(port)] : [])], {
+  const child = spawn(node, [path.join(versionFolder(dataDir, version), 'server.mjs'), '--background', ...(fromLive ? ['--from-live'] : []), ...(port ? ['--port', String(port)] : [])], {
     cwd: dataDir, detached: true, stdio: ['ignore', log, log],
   });
   closeSync(log);

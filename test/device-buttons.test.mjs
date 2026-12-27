@@ -54,7 +54,7 @@ test('every button on the device is known, and has its own name in Live', () => 
 
 test('each change gives usable lines and leaves out lanes that are locked, off or follow another', () => {
   const [a, b, c] = session.lanes;
-  for (const [, action] of SECTIONS.flatMap((section) => section.buttons).filter(([, x]) => !['undo', 'write', 'auto', 'bars 4'].includes(x))) {
+  for (const [, action] of SECTIONS.flatMap((section) => section.buttons).filter(([, x]) => !['undo', 'write', 'auto', 'preview', 'bars 4'].includes(x))) {
     const { session: next, text } = quickChange(session, action, { seed: 7 });
     assert.ok(next, `${action}: ${text}`);
     for (const lane of next.lanes) assert.deepEqual(validate(lane.points, next.lengthBeats), [], action);

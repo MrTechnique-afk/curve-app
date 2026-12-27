@@ -1,6 +1,6 @@
 // Started by Curve.app, by the installer and by the device in Live.
 //   --setup    only puts the files in place
-//   --no-open  starts Curve without opening its window
+//   --no-open  starts Curve without opening its window, as the device in Live does
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import {
@@ -76,7 +76,7 @@ async function run(version) {
 }
 
 async function tryVersion(version) {
-  const child = startVersion(dataDir, version);
+  const child = startVersion(dataDir, version, { fromLive: wants('--no-open') });
   const port = await waitForVersion(child, PORTS);
   // One that is only slow must not go on beside the version that is used instead.
   if (!port) child.kill('SIGKILL');

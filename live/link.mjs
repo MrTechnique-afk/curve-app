@@ -4,6 +4,7 @@ import { LinkError, MAX_TIMEOUT_MS, SCRIPT_VERSION, httpError, linkError } from 
 import { clipAutomation, sceneAutomation, sessionClips } from './existing.mjs';
 import { clipNotes } from './notes.mjs';
 import { createPositionReader } from './position.mjs';
+import { createPlaceReader } from './preview.mjs';
 import { SAME_BEAT, envelopesText, makePlan, positionText } from './plan.mjs';
 import { PATH, createReader, ids, idOf, keyFromLivePath, prop } from './read.mjs';
 import { changedClips as originalsIn, createKeeper, keepOriginals, putBack } from './originals.mjs';
@@ -38,9 +39,10 @@ const METER = { num: prop('signature_numerator'), den: prop('signature_denominat
 /**
  * @param {Call} call
  * @param {{readSoundFile?:(clipId:string) => Promise<ArrayBuffer>, keeper?:import('./originals.mjs').Keeper}} [options]
- *   keeper: where what clips had before the first write is kept
+ *   keeper: where what clips had before the first write is kept;
+ *   letGo: ends what Preview does to the knobs for a moment, because Live says that a knob it holds cannot be automated
  */
-export function createLink(call, { readSoundFile = async () => { throw new LinkError('sound', 'Curve cannot read sound files here.'); }, keeper = createKeeper() } = {}) {
+export function createLink(call, { readSoundFile = async () => { throw new LinkError('sound', 'Curve cannot read sound files here.'); }, keeper = createKeeper(), letGo = async () => {} } = {}) {
   const run = createRunner(call);
   const read = createReader(async (tool, args) => (await run(tool, args)).result);
   /** For questions that the page repeats all the time, which must not keep Curve from closing. */
@@ -48,6 +50,7 @@ export function createLink(call, { readSoundFile = async () => { throw new LinkE
   /** How many steps of each report were undone already, so that trying again does not undo more than the write. */
   const undone = new WeakMap();
   const position = createPositionReader();
+  const places = createPlaceReader();
 
   const link = {
     status: () => status(run),
@@ -62,6 +65,10 @@ export function createLink(call, { readSoundFile = async () => { throw new LinkE
     loopRange: () => loopRange(read),
     locators: () => locators(read),
     position: (session) => position(watch, session),
+    /** For Preview: which clips of the scene play, and where in them Live is. */
+    places: (session) => places(watch, session),
+    /** For Preview: `{id, path, problem}` for each lane that is on, by its id. `path` is Live's own. */
+    controls: (session) => controls(read, session),
     sessionClips: () => sessionClips(read),
     automatedClips: async () => (await sessionClips(read)).filter((clip) => clip.automated),
     midiClips: async () => (await sessionClips(read)).filter((clip) => clip.midi),
@@ -77,6 +84,7 @@ export function createLink(call, { readSoundFile = async () => { throw new LinkE
     soundFile: readSoundFile,
     // `scenesToCome`: scenes that writes planned earlier will have added by the time this one starts.
     plan: async (session, { scenesToCome = 0 } = {}) => {
+      await letGo();
       const live = await readLiveState(read, session);
       return makePlan(session, { ...live, sceneCount: live.sceneCount + scenesToCome });
     },
@@ -84,6 +92,7 @@ export function createLink(call, { readSoundFile = async () => { throw new LinkE
       if (plan.needsConfirm.length && !options.confirm) {
         throw new LinkError('needs-confirm', `Nothing was written. ${plan.needsConfirm.join(' ')} Confirm this first, or change the range.`);
       }
+      await letGo();
       const now = await status(run);
       refuseIfNotReady(now);
       const clipIds = async () => new Set((await sessionClips(read)).map(({ id }) => id));
@@ -632,6 +641,18 @@ async function checkTargets(read, lanes) {
     Object.assign(found, await checkMixer(read, trackPath, own));
   }
   return found;
+}
+
+async function controls(read, session) {
+  const lanes = session.lanes.filter((lane) => lane.on);
+  const found = await checkTargets(read, lanes);
+  const usable = lanes.filter(({ id }) => !found[id].problem);
+  const paths = await read.many(usable.map(({ id }) => found[id].id), { path: PATH });
+  return Object.fromEntries(lanes.map(({ id, target }) => {
+    const place = usable.findIndex((lane) => lane.id === id);
+    const path = place < 0 ? null : paths[place]?.path;
+    return [id, path ? { id: found[id].id, path: String(path), problem: null } : { id: '', path: '', problem: found[id].problem ?? gone(target) }];
+  }));
 }
 
 const isChainMixer = (target) => /\/c\d+\/(?:volume|pan|send\d+)$/.test(target.key);

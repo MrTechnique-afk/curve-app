@@ -39,7 +39,7 @@ function runPatcher() {
   const { patcher } = parseAmxd(buildAmxd(buildPatcher()));
   const boxes = new Map(patcher.boxes.map(({ box }) => [box.id, box]));
   const memory = new Map();
-  const seen = { node: [], status: [], browser: [], title: '', lit: {}, outcomes: [], window: [], timer: 0 };
+  const seen = { node: [], status: [], browser: [], title: '', lit: {}, outcomes: [], preview: [], window: [], timer: 0 };
   function send(id, outlet, value) {
     assert.ok(outlet < boxes.get(id).numoutlets, `${id} has outlet ${outlet}`);
     for (const { patchline: { source, destination } } of patcher.lines) {
@@ -83,6 +83,7 @@ function runPatcher() {
       const found = args.indexOf(String(value));
       send(id, found < 0 ? args.length : found, found < 0 ? value : 'bang');
     } else if (name === 'deferlow') send(id, 0, value);
+    else if (id === 'obj-preview') seen.preview.push(value);
     else if (name === 'thispatcher' || name === 'live.thisdevice') {
       seen.window.push(`${name}: ${value}`);
     } else throw new Error(`The test does not know ${name}`);
@@ -138,7 +139,10 @@ test('the other buttons reach the script only while it runs, and otherwise say w
   press('obj-do-drift');
   press('obj-do-bars-16');
   assert.deepEqual(seen.node, ['action drift', 'action bars 16']);
+  fromScript('preview hold 3');
+  assert.deepEqual(seen.preview, ['hold 3']);
   fromMax('terminated success');
+  assert.deepEqual(seen.preview, ['hold 3', 'off'], 'without the script the knobs go back');
   press('obj-do-write');
   assert.equal(seen.node.length, 2);
   assert.match(seen.status.at(-1), /has stopped/);
@@ -150,8 +154,8 @@ test('the script lights the length and Auto, and a click that does not reach it 
   press('obj-do-auto');
   assert.equal(seen.lit['obj-do-auto'], false, 'the script is still starting');
   fromScript('state Curve is ready.');
-  for (const text of ['lit bars8 1', 'lit bars16 0', 'lit auto 1', 'length Length in bars: 6']) fromScript(text);
-  assert.deepEqual([seen.lit['obj-do-bars-8'], seen.lit['obj-do-bars-16'], seen.lit['obj-do-auto']], [true, false, true]);
+  for (const text of ['lit bars8 1', 'lit bars16 0', 'lit auto 1', 'lit preview 1', 'length Length in bars: 6']) fromScript(text);
+  assert.deepEqual([seen.lit['obj-do-bars-8'], seen.lit['obj-do-bars-16'], seen.lit['obj-do-auto'], seen.lit['obj-do-preview']], [true, false, true, true]);
   assert.equal(seen.title, 'Length in bars: 6');
   assert.deepEqual(seen.node, [], 'lighting a button does not press it');
   fromMax('terminated success');
@@ -300,7 +304,7 @@ test('the device opens the window: before Curve runs, while it runs, and after i
   const lit = () => Object.fromEntries([...device.output.matchAll(/^lit (\S+) ([01])$/gm)].map(([, word, on]) => [word, on]));
   device.child.stdin.write('action auto\n');
   await until(() => lit().auto === '1', () => device.output);
-  assert.deepEqual(lit(), { bars2: '0', bars4: '0', bars8: '0', bars16: '1', bars32: '0', auto: '1', knobs: '0' });
+  assert.deepEqual(lit(), { bars2: '0', bars4: '0', bars8: '0', bars16: '1', bars32: '0', auto: '1', preview: '0', knobs: '0' });
 
   device.child.stdin.write('action write\n');
   await until(() => /^picture outcome first .*\w/m.test(device.output), () => device.output);
@@ -313,7 +317,8 @@ test('the device opens the window: before Curve runs, while it runs, and after i
   await home.quit();
   device.click();
   await hasOpened(home, 3, device);
-  assert.equal((await home.ask('GET', '/version')).status, 200, 'Curve runs again');
+  // The old Curve can still be closing when the click comes, and the device then starts a new one at its next look.
+  await until(async () => (await home.ask('GET', '/version').catch(() => null))?.status === 200, 'Curve runs again');
   assert.deepEqual(home.opened(), Array(3).fill(home.windowCall()));
   assert.doesNotMatch(device.output, /^browse/m);
   device.child.kill('SIGKILL');

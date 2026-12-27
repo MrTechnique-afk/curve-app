@@ -9,6 +9,7 @@ import { writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { METHODS } from '../engine/generators.mjs';
 import { QUICK_BARS, QUICK_METHODS } from '../web/quick.mjs';
+import { previewBox } from './preview-patcher.mjs';
 
 /** Type codes for the `ampf` chunk. The project's `amxdtype` holds the same code as a number. */
 export const DEVICE_TYPES = { audio: 'aaaa', midi: 'mmmm', instrument: 'iiii' };
@@ -55,11 +56,12 @@ export const SECTIONS = [
   { id: 'write', title: 'Write to Live', buttons: [
     ['Write', 'write', 'Writes the lanes to the place that is chosen in Curve. The automation that these controls have there is replaced.'],
     ['Auto', 'auto', 'While this is lit, every change is written to Live at once.'],
+    ['Preview', 'preview', 'While this is lit and Live plays, the knobs follow the lanes, and nothing is written. Press Write to keep the lines. Press Preview again, and every knob is back at its own value. This is new and not tested in the real Live yet.'],
   ] },
 ];
 const NAMES = { '1/2x': 'Half Speed', '2x': 'Double Speed', Opposite: 'Opposites', Auto: 'Auto Write' };
 /** These stay lit while they apply. The script says which ones, as "lit <word> <0 or 1>". */
-const LIT = [...QUICK_BARS.map((bars) => [`bars ${bars}`, `bars${bars}`]), ['auto', 'auto'], ['knobs', 'knobs']];
+const LIT = [...QUICK_BARS.map((bars) => [`bars ${bars}`, `bars${bars}`]), ['auto', 'auto'], ['preview', 'preview'], ['knobs', 'knobs']];
 
 // The layout, in whole pixels, because Live draws other positions with unclear edges. A device is 169 pixels high.
 const HEIGHT = 16;
@@ -73,7 +75,8 @@ const DIVIDERS = [158, 396, 482, 568];
 function placeOfButton(section, i) {
   if (section === 'generate' || section === 'change') return [COLUMN[section], rowTop(i), COLUMN.width, HEIGHT];
   if (section === 'length') return [LAST.left + i * 32, rowTop(0), 31, HEIGHT];
-  return i === 0 ? [LAST.left, 108, LAST.width, 32] : [LAST.left, rowTop(6), LAST.width, HEIGHT];
+  if (i === 0) return [LAST.left, 108, LAST.width, 32];
+  return [LAST.left + (i - 1) * 81, rowTop(6), 78, HEIGHT];
 }
 /** The place of each section's title. Text in live.comment starts 3 pixels from its edge. */
 const TITLES = {
@@ -223,8 +226,11 @@ export function buildPatcher() {
     message('obj-stop', 'script stop', [140, 90, 70, 22]),
 
     // From the script: "state <words>", "browse <address>", "lit <button> <0 or 1>" "length <words>", the title above the lengths,
-    // "place <words>", the text above Write, and "picture ..." for curve-picture.js.
-    object('obj-route', 'route state browse lit length place picture', [140, 160, 230, 22], 7, ['', '', '', '', '', '', '']),
+    // "place <words>", the text above Write, "picture ..." for curve-picture.js, and "preview ..." for curve-preview.js.
+    object('obj-route', 'route state browse lit length place picture preview', [140, 160, 270, 22], 8, ['', '', '', '', '', '', '', '']),
+    previewBox('obj-preview', [140, 640, 110, 22]),
+    // Without the script nobody can turn Preview off, so the knobs go back.
+    message('obj-preview-off', 'off', [80, 640, 36, 22]),
     object('obj-place', 'prepend set', [390, 330, 80, 22], 1, ['']),
     object('obj-length', 'prepend set', [300, 330, 80, 22], 1, ['']),
     // It works from right to left: show the words, stop the timer, let clicks through, then pass on a click that waited.
@@ -306,6 +312,8 @@ export function buildPatcher() {
     line('obj-route', 3, 'obj-length', 0), line('obj-length', 0, 'obj-title-length', 0),
     line('obj-route', 4, 'obj-place', 0), line('obj-place', 0, 'obj-write-text', 0),
     line('obj-route', 5, 'obj-picture', 0),
+    line('obj-route', 6, 'obj-preview', 0), line('obj-preview', 0, 'obj-node', 0),
+    line('obj-has-ended', 0, 'obj-preview-off', 0), line('obj-preview-off', 0, 'obj-preview', 0),
     line('obj-picture', 0, 'obj-clicked', 0), line('obj-clicked', 1, 'obj-is-wide', 0), line('obj-clicked', 0, 'obj-answer', 0), line('obj-answer', 0, 'obj-actions-gate', 1),
     line('obj-is-wide', 0, 'obj-which-width', 0),
     line('obj-which-width', 0, 'obj-widen', 0), line('obj-widen', 1, 'obj-width-wide', 0), line('obj-widen', 0, 'obj-places-wide', 0),
@@ -348,6 +356,8 @@ export function buildPatcher() {
       dependency_cache: [
         { name: 'curve-server.js', bootpath: '.', patcherrelativepath: '.', type: 'TEXT', implicit: 1 },
         { name: 'curve-picture.js', bootpath: '.', patcherrelativepath: '.', type: 'TEXT', implicit: 1 },
+        { name: 'curve-preview.js', bootpath: '.', patcherrelativepath: '.', type: 'TEXT', implicit: 1 },
+        { name: 'preview-listener.js', bootpath: '.', patcherrelativepath: '.', type: 'TEXT', implicit: 1 },
       ],
       latency: 0,
       is_mpe: 0,

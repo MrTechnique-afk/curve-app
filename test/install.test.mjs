@@ -56,7 +56,7 @@ function makeHome(name, version, change) {
   };
   place(files(version, port, change));
   mkdirSync(path.join(folder, 'Music/Ableton/User Library'), { recursive: true });
-  const env = { ...process.env, HOME: folder, CURVE_DATA_DIR: path.join(folder, 'data'), CURVE_KEY_STORE: 'file' };
+  const env = { ...process.env, HOME: folder, CURVE_DATA_DIR: path.join(folder, 'data'), CURVE_KEY_STORE: 'file', CURVE_GITHUB: 'http://127.0.0.1:9' };
   const home = {
     folder, port, app, env, place, dataDir: path.join(folder, 'data'),
     files: (v, c) => files(v, port, c),
@@ -204,12 +204,15 @@ test('reads both ways in which GitHub writes the end of a key', () => {
 test('the header button says what is needed', () => {
   const now = Date.parse('2026-12-25');
   const status = { installed: true, available: false, latest: '0.3.0', hasKey: true, needsKey: false, keyExpires: '2027-12-01T09:00:00Z' };
-  assert.equal(buttonText(status, now), null);
-  assert.equal(buttonText({ ...status, available: true }, now), 'Update to 0.3.0');
-  assert.equal(buttonText({ ...status, keyExpires: '2027-01-05T00:00:00Z' }, now), 'Renew update key');
-  assert.equal(buttonText({ ...status, keyExpires: null }, now), null);
-  assert.equal(buttonText({ ...status, needsKey: true, hasKey: false }, now), 'Turn on updates');
-  assert.equal(buttonText({ ...status, installed: false, needsKey: true }, now), null);
+  assert.equal(buttonText(status, { now }), 'Look for updates');
+  assert.equal(buttonText(status, { now, isFresh: true }), 'Up to date');
+  assert.equal(buttonText({ ...status, problem: 'No internet.' }, { now, isFresh: true }), 'Look for updates');
+  assert.equal(buttonText({ ...status, available: true }, { now, isLooking: true }), 'Checking…');
+  assert.equal(buttonText({ ...status, available: true }, { now }), 'Update to 0.3.0');
+  assert.equal(buttonText({ ...status, keyExpires: '2027-01-05T00:00:00Z' }, { now }), 'Renew update key');
+  assert.equal(buttonText({ ...status, keyExpires: null }, { now }), 'Look for updates');
+  assert.equal(buttonText({ ...status, needsKey: true, hasKey: false }, { now }), 'Turn on updates');
+  assert.equal(buttonText({ ...status, installed: false, needsKey: true }, { now }), null);
   assert.equal(buttonText(null), null);
 });
 
@@ -218,7 +221,7 @@ test('installs, starts once for two callers, and places the device', async () =>
   const setup = await home.start('--setup');
   assert.equal(setup.code, 0, setup.output);
   assert.equal(readCurrent(home.dataDir).version, '1.0.0');
-  assert.deepEqual(readdirSync(device(home)).sort(), ['Curve.amxd', 'curve-picture.js', 'curve-server.js', 'find-curve.js', 'package.json']);
+  assert.deepEqual(readdirSync(device(home)).sort(), ['Curve.amxd', 'curve-picture.js', 'curve-preview.js', 'curve-server.js', 'find-curve.js', 'package.json', 'preview-listener.js']);
   assert.ok(existsSync(path.join(script(home), '__init__.py')));
   assert.equal(await askVersion(home.port), null, 'setup alone does not start Curve');
 
@@ -468,6 +471,86 @@ test('updates/ holds the version that it names', () => {
   assert.equal(JSON.parse(files.find(({ name }) => name === 'Curve/package.json').data).version, version);
   assert.ok(files.find(({ name }) => name === 'Curve/window/Curve Window.app/Contents/MacOS/CurveWindow').executable);
   assert.ok(notes.length > 0);
+});
+
+test('the device says that there is an update, and after it that the Set has to be opened again', async () => {
+  const github = await startFakeGithub();
+  github.isPrivate = false;
+  const home = makeHome('told', '1.0.0');
+  home.env.CURVE_GITHUB = github.url;
+  let child;
+  try {
+    // An update puts another device in place.
+    github.merge('1.1.0', makeZip(home.files('1.1.0', (name, text) => (name === 'Curve/device/curve-picture.js' ? `${text}// newer\n` : text))));
+    assert.equal((await home.start()).code, 0);
+    const api = path.join(device(home), 'node_modules/max-api');
+    mkdirSync(api, { recursive: true });
+    writeFileSync(path.join(api, 'index.js'),
+      'module.exports = { POST_LEVELS: { ERROR: 1 }, post() {}, outlet: (...a) => console.log(a.join(" ")), addHandler() {} };');
+    let output = '';
+    child = spawn(process.execPath, [path.join(device(home), 'curve-server.js')], { env: { ...home.env, NODE_OPTIONS: '--no-warnings' } });
+    child.stdout.on('data', (part) => { output += part; });
+    await until(() => output.includes('state Curve 1.1.0 is out. Click Open Curve to update.'), 'the update on the device');
+    assert.equal((await home.ask('POST', '/update', {})).status, 200);
+    await until(async () => (await askVersion(home.port))?.version === '1.1.0', 'the new version');
+    await until(() => output.includes('state Curve was updated. Save your Set and open it again'), 'what to do after the update');
+  } finally {
+    child?.kill('SIGKILL');
+    await home.quit();
+    await github.close();
+  }
+});
+
+test('only the Curve app makes an update install itself, and only once for each version', async () => {
+  const github = await startFakeGithub();
+  github.isPrivate = false;
+  const home = makeHome('itself', '1.0.0');
+  home.env.CURVE_GITHUB = github.url;
+  const isAutomatic = async () => (await (await home.ask('GET', '/update?fresh')).json()).isAutomatic;
+  // As the app starts Curve. `home.start()` is what the device in Live does.
+  const startApp = async () => {
+    spawn(process.execPath, [path.join(versionFolder(home.dataDir, '1.0.0'), 'server.mjs'), '--background'], { env: home.env, stdio: 'ignore' }).unref();
+    await until(async () => await askVersion(home.port), 'Curve starts');
+  };
+  const stop = async () => { await home.quit(); await until(async () => await askVersion(home.port) === null, 'Curve stops'); };
+  try {
+    github.merge('1.1.0', makeZip(home.files('1.1.0', (name, text) => (name === 'Curve/server.mjs' ? 'throw new Error("broken")' : text))));
+    assert.equal((await home.start()).code, 0);
+    assert.equal(await isAutomatic(), false, 'started by the device');
+    await stop();
+    await startApp();
+    assert.equal(await isAutomatic(), true);
+    await home.ask('GET', '/device/settings');
+    assert.equal(await isAutomatic(), false, 'a device is loaded');
+    await stop();
+    await startApp();
+    assert.equal((await home.ask('POST', '/update', {})).status, 200);
+    await until(async () => (await askVersion(home.port))?.failed === '1.1.0', 'the old version goes on, and says so');
+    assert.equal(await isAutomatic(), false, 'this version did not start');
+    github.merge('1.2.0', makeZip(home.files('1.2.0')));
+    assert.equal(await isAutomatic(), true, 'a newer one can work');
+  } finally {
+    await home.quit();
+    await github.close();
+  }
+});
+
+test('the device never waits for GitHub', async () => {
+  const slow = http.createServer(() => {});
+  await new Promise((resolve) => { slow.listen(0, '127.0.0.1', resolve); });
+  const home = makeHome('slow', '1.0.0');
+  home.env.CURVE_GITHUB = `http://127.0.0.1:${slow.address().port}`;
+  try {
+    assert.equal((await home.start()).code, 0);
+    const from = Date.now();
+    const answer = await home.ask('GET', '/device/settings');
+    assert.equal((await answer.json()).update, null);
+    assert.ok(Date.now() - from < 2000);
+  } finally {
+    await home.quit();
+    slow.closeAllConnections();
+    slow.close();
+  }
 });
 
 test('the device in the User Library starts the installed Curve', async () => {

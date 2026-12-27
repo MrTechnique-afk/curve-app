@@ -11,7 +11,7 @@ import { createMapMode } from './web/map-mode.mjs';
 import { pictureOf } from './web/device-picture.mjs';
 import { AUTO_ASKS, parseOwn } from './web/write-check.mjs';
 import { learnScale } from './web/scales.mjs';
-import { NO_LANES, autoText, autoWaits, isOwnButton, isQuickAction, placeKey, quickChange, settle, whereToSee, writeText, writeWithoutPage } from './web/quick.mjs';
+import { NO_LANES, autoText, autoWaits, isOwnButton, isQuickAction, placeKey, quickChange, settle, whereToSee, writeText, writeWithoutPage, writtenIds } from './web/quick.mjs';
 
 /** How long a page has to take a task. After that it is done here, and the page is refused it. */
 const TAKE_MS = 1500;
@@ -25,10 +25,10 @@ const CLICK = 'Click knobs in Live. Each one becomes a lane.';
 const OPEN_FIRST = 'Click Open Curve and look at your lanes first.';
 
 /**
- * @param {{store:{read:Function, write:Function}, call:Function, keeper?:object}} options `call` asks Live, and `keeper` has what clips had before Curve, as in live/link.mjs
+ * @param {{store:{read:Function, write:Function}, call:Function, preview:object, keeper?:object}} options `call` asks Live, and `keeper` has what clips had before Curve, as in live/link.mjs; `preview` is from preview-control.mjs
  */
-export function createDeviceControl({ store, call, keeper }) {
-  const link = createLink(call, { keeper });
+export function createDeviceControl({ store, call, preview, keeper }) {
+  const link = createLink(call, { keeper, letGo: () => preview.hold() });
   /** Pages that listen, the newest last. */
   const pages = [];
   const tasks = new Map();
@@ -64,6 +64,8 @@ export function createDeviceControl({ store, call, keeper }) {
     },
   });
 
+  preview.watch((state) => { for (const page of pages) page.send('preview', state); });
+
   // --- Pages ---
 
   /** Keeps `response` open and sends it tasks. */
@@ -78,6 +80,7 @@ export function createDeviceControl({ store, call, keeper }) {
     response.on('close', () => { clearInterval(ping); pages.splice(pages.indexOf(page), 1); });
     send('saved', { revision });
     send('adding', { on: knobs.on });
+    send('preview', preview.state());
   }
 
   function take(id) {
@@ -121,6 +124,7 @@ export function createDeviceControl({ store, call, keeper }) {
     const { session, problems } = value.session ? parse(value.session) : { session: newSession(), problems: [] };
     // The page keeps a copy of what it cannot read, so it has to open first.
     if (!session || problems.length) return { ok: false, outcome: 'first', text: `Some of your lanes could not be read. ${OPEN_FIRST}` };
+    if (action === 'preview') return startPreview({ value, session, revision });
     if (action === 'write') {
       const result = await write(session, value.ui, sure);
       // Also after a write that failed in part, so that nobody is asked again about what was written.
@@ -182,8 +186,20 @@ export function createDeviceControl({ store, call, keeper }) {
     return { ok: true, text: `${text} Not written yet.` };
   }
 
+  /** The lanes as saved, and those of them that Live has already. */
+  const forPreview = (session, ui) => [session, writtenIds(session, unpackWrite(ui?.lastWrite, session.lanes)?.written)];
+
+  /** Auto writes each change, so there would be nothing left to preview. */
+  async function startPreview({ value, session, revision }) {
+    const answer = await preview.start(...forPreview(session, value.ui));
+    if (!answer.ok || !value.ui?.autoWrite) return answer;
+    await save({ ...value, ui: { ...value.ui, autoWrite: false } }, revision);
+    return { ...answer, text: `${answer.text} Auto is off now.` };
+  }
+
   async function switchAuto(value, revision) {
     const autoWrite = !value.ui?.autoWrite;
+    if (autoWrite) preview.stop();
     const session = value.session ? parse(value.session).session ?? newSession() : newSession();
     await save({ ...value, version: 1, ui: { ...value.ui, autoWrite, autoPlace: placeKey(session) } }, revision);
     return { ok: true, text: autoText(autoWrite, session) };
@@ -204,6 +220,8 @@ export function createDeviceControl({ store, call, keeper }) {
     leftAt = await store.write(value, { base });
     // A page that is asleep loads the new lanes when it wakes.
     for (const page of pages) page.send('saved', { revision: leftAt });
+    const session = preview.on && value.session ? parse(value.session).session : null;
+    if (session) preview.follow(...forPreview(session, value.ui)).catch(() => {});
   }
 
   // --- The buttons ---
@@ -263,7 +281,7 @@ export function createDeviceControl({ store, call, keeper }) {
   async function settings() {
     const saved = await savedSettings();
     readTexts().catch(() => {});
-    return { ...saved, adding: knobs.on };
+    return { ...saved, preview: preview.on, adding: knobs.on };
   }
 
   /** The controls whose texts were read, by what is written to. Another Live Set can give the same number to another control. */
@@ -313,6 +331,7 @@ export function createDeviceControl({ store, call, keeper }) {
     run: (action, { sure } = {}) => inTurn(() => {
       if (action === 'knobs') return switchKnobs();
       knobs.stop();
+      if (action === 'preview' && preview.on) return preview.stop();
       return action === 'write' ? writeNow(sure) : act({ action });
     }),
     /** For the device, which asks this again and again while knobs are added. */
