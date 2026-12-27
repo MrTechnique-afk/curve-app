@@ -79,7 +79,7 @@ test('weights: zero is never picked, odd input is safe', () => {
 });
 
 test('lists and default recipes are complete', () => {
-  const fields = ['method', 'seed', 'lo', 'hi', 'density', 'smooth', 'grid', 'swing', 'chance', 'bias', 'repeatBeats', 'weights', 'shape', 'cycles', 'phase', 'bendAmount', 'jitter', 'movement'];
+  const fields = ['method', 'seed', 'lo', 'hi', 'density', 'smooth', 'grid', 'swing', 'chance', 'bias', 'repeatBeats', 'weights', 'shape', 'cycles', 'phase', 'bendAmount', 'jitter', 'movement', 'repeats', 'part'];
   for (const m of METHODS) {
     assert.deepEqual(Object.keys(defaultRecipe({ method: m.id })).sort(), [...fields].sort());
     for (const c of [...m.controls, ...m.steppedControls]) assert.ok(fields.includes(c), c);
@@ -107,7 +107,7 @@ for (const method of METHOD_IDS) {
         method, seed, lo: Math.min(a, b), hi: Math.max(a, b), density: r.next(), smooth: r.pick([0, 0.3, 0.7, 1]), grid: r.pick(GRIDS).beats,
         swing: r.pick([0, 0.5, 1]), chance: r.next(), bias: r.next() * 2 - 1, repeatBeats: r.pick([0, 0, 1, 4, 3.5]), shape: r.pick(SHAPES).id,
         cycles: r.pick([0.5, 1, 2, 3.7, 8]), phase: r.pick([0, 0.25, r.next()]), bendAmount: r.next() * 2 - 1, jitter: r.pick([0, r.next()]),
-        weights: r.pick([null, [1, 0, 2, 5]]),
+        weights: r.pick([null, [1, 0, 2, 5]]), repeats: r.pick([0, 0.5, 1]), part: r.int(0, 9), movement: r.int(0, 99),
       };
       const quantized = seed % 5 === 4;
       const options = { lengthBeats: r.pick(lengths), meter: r.pick(signs), quantized, valueCount: quantized ? r.pick([0, 2, 4, 12]) : 0 };

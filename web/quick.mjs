@@ -14,11 +14,11 @@ import { count, nameOf, readReport } from './format.mjs';
 import { packWrite } from './last-write.mjs';
 
 /** The words that the device may send. The last five below are not changes to the lanes, so whoever runs this handles them. */
-export const QUICK_METHODS = ['together', 'drift', 'arcs', 'steps', 'wander', 'pulses', 'motif'];
+export const QUICK_METHODS = ['together', 'drift', 'arcs', 'steps', 'wander', 'pulses', 'motif', 'glideloop', 'steploop', 'waves'];
 export const QUICK_BARS = [2, 4, 8, 16, 32];
 const CHANGES = ['reroll', 'vary', 'swap', 'opposites', 'slower', 'faster'];
 /** The names that the device's buttons have in Live. Tested against device/build-amxd.mjs. */
-export const OWN_BUTTONS = new Set(['Open Curve', 'Add Knobs', 'Together', 'Drift', 'Arcs', 'Steps', 'Wander', 'Pulses', 'Riff',
+export const OWN_BUTTONS = new Set(['Open Curve', 'Add Knobs', 'Together', 'Drift', 'Arcs', 'Steps', 'Wander', 'Pulses', 'Riff', 'Glide loop', 'Step loop', 'Waves',
   'Reroll', 'Vary', 'Swap', 'Opposites', 'Half Speed', 'Double Speed', 'Undo', '2 Bars', '4 Bars', '8 Bars', '16 Bars', '32 Bars', 'Write', 'Auto Write', 'Preview']);
 
 /** Clicking a button on the Curve device can select it in Live. */
@@ -81,7 +81,7 @@ function generateWith(method) {
     label: METHODS.find((m) => m.id === method).label,
     change: (lanes, s, seedOf, { seed }) => lanes.map((l) => {
       const { lo, hi, repeatBeats, weights } = l.recipe;
-      return regenerate({ ...l, recipe: defaultRecipe({ method, seed: seedOf(l), movement: movementFor(seed), lo, hi, repeatBeats, weights }) }, s);
+      return regenerate({ ...l, recipe: defaultRecipe({ method, seed: seedOf(l), movement: movementFor(seed), part: s.lanes.indexOf(l), lo, hi, repeatBeats, weights }) }, s);
     }),
   };
 }

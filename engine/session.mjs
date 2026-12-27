@@ -59,7 +59,7 @@ export function replaceLane(session, lane) {
   return { ...session, lanes: session.lanes.map((old) => (old.id === lane.id ? lane : old)) };
 }
 
-/** The movement that lanes made with “Together” share when they are generated with one seed. */
+/** The movement that lanes made with “Together”, “Glide loop” or “Waves” share when they are generated with one seed. */
 export const movementFor = (masterSeed) => rng(masterSeed).fork('movement').int(0, 999999);
 const seedForLane = (masterSeed, lane) => rng(masterSeed).fork(lane.id).int(0, 999999);
 
@@ -268,7 +268,7 @@ function cleanTarget(raw) {
 
 const NUMBER_FIELDS = {
   lo: [0, 1], hi: [0, 1], density: [0, 1], smooth: [0, 1], grid: [1 / 32, 64], swing: [0, 1], chance: [0, 1],
-  bias: [-1, 1], repeatBeats: [0, MAX_BEATS], cycles: [0.01, MAX_BEATS], phase: [0, 1], bendAmount: [-1, 1], jitter: [0, 1],
+  bias: [-1, 1], repeatBeats: [0, MAX_BEATS], cycles: [0.01, MAX_BEATS], phase: [0, 1], bendAmount: [-1, 1], jitter: [0, 1], repeats: [0, 1],
 };
 
 /** A recipe with every value in its allowed range; null if there is none or its method is unknown. */
@@ -281,6 +281,7 @@ export function cleanRecipe(raw, steps = 0) {
     recipe[field] = number(own(raw, field), lo, hi, base[field]);
   }
   recipe.movement = whole(own(raw, 'movement'), 0, 999999, base.movement);
+  recipe.part = whole(own(raw, 'part'), 0, 9999, base.part);
   if (recipe.lo > recipe.hi) [recipe.lo, recipe.hi] = [recipe.hi, recipe.lo];
   if (SHAPES.some((s) => s.id === own(raw, 'shape'))) recipe.shape = own(raw, 'shape');
   recipe.weights = cleanWeights(own(raw, 'weights'), steps);

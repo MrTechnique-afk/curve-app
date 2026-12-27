@@ -115,6 +115,16 @@ export function fitBends(f, { start, end, tolerance = 0.01, breaks = [], maxPoin
   return points;
 }
 
+/** Fits bends to a function whose end meets its start. Allows more error only if there would be too many points. */
+export function fitLoop(f, { length, budget, tolerance }, breaks) {
+  let points;
+  for (let allowed = tolerance; allowed < 0.5; allowed *= 1.5) {
+    points = fitBends(f, { start: 0, end: length, tolerance: allowed, breaks, maxPoints: Infinity });
+    if (points.length <= budget) break;
+  }
+  return points.map((p, i) => (i === points.length - 1 ? { ...p, v: points[0].v } : p));
+}
+
 /** Breaks inside the range, in order, without repeats. */
 function cleanBreaks(breaks, start, end) {
   const sorted = breaks.filter((b) => b > start + 1e-7 && b < end - 1e-7).sort((a, b) => a - b);

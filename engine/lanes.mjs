@@ -72,7 +72,7 @@ function riseFrom(points, value, { recipe: { lo, hi }, target }) {
 
 /**
  * New seed, new points. Locked lanes, fully locked lanes and drawn lanes are returned as they are.
- * With `movement`, a lane made with “Together” also gets that shared movement. Without, it keeps the one it has.
+ * With `movement`, a lane made with “Together”, “Glide loop” or “Waves” also gets that shared movement. Without, it keeps the one it has.
  */
 export function reroll(lane, session, seed = rng(lane.recipe.seed).int(0, 999999), { movement = lane.recipe.movement } = {}) {
   if (!canReroll(lane, session)) return lane;

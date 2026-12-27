@@ -2,6 +2,18 @@
 
 The part for a version is shown in Curve when it offers that version as an update.
 
+## 0.8.4
+
+- After this update, save your Set and open it again. Until then, the device looks as it did before.
+- Three new buttons under Generate all, on the device and in the window. They use code from well-known synthesizer modules.
+- Glide loop: a short random loop that changes a little each time round. It glides, or jumps with Smooth at 0%. All lanes change at the same moments.
+- Step loop: the same in steps, where each step follows from the last one.
+- Waves: up to four waves that follow and push each other, one for each lane.
+- Glide loop and Step loop have a Repeats setting: 0% is always new, 100% is the same loop every time. All three stay in time with the bar.
+- Two new presets: Loop that keeps changing, and Slow gliding loop.
+- The device is as wide as before. The lines on it are a little narrower until you click them.
+- The new buttons have only been tested with a simulated Live so far, not in the real one.
+
 ## 0.8.3
 
 - After this update, save your Set and open it again. Until then, the device looks as it did before.

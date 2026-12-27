@@ -41,7 +41,7 @@ Only edit files you own. Do not git commit. If this contract is wrong or ambiguo
 
 ## Recipe (how a lane is generated)
 ```
-{ method:'drift'|'arcs'|'steps'|'wander'|'pulses'|'shape'|'motif'|'breathe'|'wobble'|'gate'|'kicks'|'throws'|'build'|'roll'|'together'|'drawn',
+{ method:'drift'|'arcs'|'steps'|'wander'|'pulses'|'shape'|'motif'|'breathe'|'wobble'|'gate'|'kicks'|'throws'|'build'|'roll'|'together'|'glideloop'|'steploop'|'waves'|'drawn',
   seed:int 0..999999,
   lo:0..1, hi:0..1,        // range; lo<=hi. Output never leaves it (except inside locked bars)
   density:0..1,            // how much happens
@@ -53,7 +53,9 @@ Only edit files you own. Do not git commit. If this contract is wrong or ambiguo
   repeatBeats:0|n,         // 0 = no repeat, else the first n beats loop
   weights:number[]|null,   // for stepped parameters: one per value
   shape:'sine'|'triangle'|'ramp-up'|'ramp-down'|'swell'|'duck'|'s-curve'|'square'|'plateau'|'rise-cut'|'stairs'|'bounce'|'settle', cycles:number, phase:0..1, bendAmount:-1..1,
-  movement:int 0..999999,  // together: lanes with the same number rise and fall at the same time
+  movement:int 0..999999,  // together, glideloop, waves: lanes with the same number belong together
+  part:int,                // waves: the lane's place among all lanes, which chooses one of four waves
+  repeats:0..1,            // glideloop, steploop: 0 = always new, 1 = the same loop every time
   jitter:0..1 }            // shape: random change per cycle; motif, wobble, gate, kicks: how much repeats and hits differ; together: how much is the lane's own pattern
 ```
 `defaultRecipe(overrides)` fills every field. Same recipe + same length/meter = same points, always, on every machine.
@@ -73,6 +75,7 @@ All state updates return new objects; never mutate inputs.
 - `rng(seed) -> {next():0..1, int(min,max), pick(arr), weighted(weights)->index, fork(label)->rng}`; uses vendored pure-rand. Noise via vendored simplex-noise.
 - `METHODS: [{id,label,description,controls:string[] /* recipe fields that affect it */}]`, `SHAPES:[{id,label}]`, `GRIDS:[{beats,label}]`
 - `generators.mjs` has the lists, the first six methods and the step from one repeat to a whole lane. `phrases.mjs` has the methods that follow bars and phrases. `pattern.mjs` has their shared helpers.
+- `looping.mjs` has “Glide loop”, “Step loop” and “Waves”, on code ported from synthesizer modules (`marbles.mjs`, `turing.mjs`, `poly-lfo.mjs`, see LICENSES.md). The loop is 8 to 16 grid steps: a bar, or half or double that and so on. A changed value takes the place of the old one, so the loop stays in time with the bar; the original Marbles restarts its loop there (`inTime: false`).
 - `together.mjs` has the method where lanes move together: `sharedMovement(movement, {length, meter}) -> Point[]` times a pattern from another method, chosen by the lane's own seed. `rerollAll`, the page's Generate and Reroll for all lanes, and the device give
   every lane the same new `movement` (`movementFor(masterSeed)` in session.mjs). `reroll` of one lane keeps the one it has. The lanes only stay in step when they have the same length and repeat.
 - A method with `fillsLength:true` covers the lane once (`shape`, `build`, `roll`): making the lane longer generates it again instead of adding more after it.

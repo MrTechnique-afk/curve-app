@@ -67,20 +67,21 @@ const LIT = [...QUICK_BARS.map((bars) => [`bars ${bars}`, `bars${bars}`]), ['aut
 const HEIGHT = 16;
 const rowTop = (row) => 24 + row * 20;
 const LANES = { left: 8, width: 142 };
-const PICTURE = [172, 8, 210, 153];
-const COLUMN = { generate: 410, change: 496, width: 64 };
-const LAST = { left: 582, width: 159 };
-const DIVIDERS = [158, 396, 482, 568];
+const PICTURE = [172, 8, 180, 153];
+/** Generate all has a second column. */
+const COLUMN = { generate: 380, second: 435, change: 509, width: 52, rows: 7 };
+const LAST = { left: 583, width: 159 };
+const DIVIDERS = [158, 366, 495, 569];
 /** The place of each button: [left, top, width, height]. */
 function placeOfButton(section, i) {
-  if (section === 'generate' || section === 'change') return [COLUMN[section], rowTop(i), COLUMN.width, HEIGHT];
+  if (section === 'generate' || section === 'change') return [i < COLUMN.rows ? COLUMN[section] : COLUMN.second, rowTop(i % COLUMN.rows), COLUMN.width, HEIGHT];
   if (section === 'length') return [LAST.left + i * 32, rowTop(0), 31, HEIGHT];
   if (i === 0) return [LAST.left, 108, LAST.width, 32];
   return [LAST.left + (i - 1) * 81, rowTop(6), 78, HEIGHT];
 }
 /** The place of each section's title. Text in live.comment starts 3 pixels from its edge. */
 const TITLES = {
-  generate: [COLUMN.generate - 3, 4, 70, 16], change: [COLUMN.change - 3, 4, 70, 16],
+  generate: [COLUMN.generate - 3, 4, 110, 16], change: [COLUMN.change - 3, 4, 60, 16],
   length: [LAST.left - 3, 4, LAST.width + 3, 16], write: [LAST.left - 3, rowTop(1) - 1, LAST.width + 3, 16],
 };
 /** Says which lanes are not in Live yet, and where Write puts them. */

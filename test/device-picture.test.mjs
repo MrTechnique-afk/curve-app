@@ -15,7 +15,7 @@ const line = (id, points, target = {}) => ({ id, on: true, points, target: { tra
 const RISE = [{ t: 0, v: 0, bend: 0 }, { t: 16, v: 1, bend: 0 }];
 const sessionOf = (lanes) => ({ ...newSession(), lengthBeats: 16, lanes });
 
-function startScript(size = [210, 153]) {
+function startScript(size = [180, 153]) {
   const seen = { redraws: 0, texts: [], strokes: 0, points: [], out: [] };
   const none = () => {};
   const context = vm.createContext({
@@ -62,7 +62,7 @@ test('the script draws one row for each lane inside its box, and only when the l
     send(picture);
     assert.deepEqual([picture.lanes.length, picture.more, seen.strokes, seen.redraws], [rows, more, rows + 2, 1], 'two strokes are the sign for the larger view');
     assert.equal(seen.texts.some((text) => text === `and ${more} more in Curve`), more > 0);
-    assert.ok(seen.points.every(([x, y]) => x >= 0 && x <= 210 && y >= 0 && y <= 153));
+    assert.ok(seen.points.every(([x, y]) => x >= 0 && x <= 180 && y >= 0 && y <= 153));
   }
   const { seen, context, send } = startScript();
   send({ lanes: [], bars: 0, more: 0 });
@@ -108,7 +108,7 @@ test('the wide device shows whole names, and stays inside its box', () => {
 });
 
 test('a question has two buttons, and only a click on one of them answers it', () => {
-  for (const size of [[210, 153], [520, 153]]) {
+  for (const size of [[180, 153], [520, 153]]) {
     const { seen, context, send } = startScript(size);
     send(pictureOf(sessionOf([line('a', RISE)]), null));
     seen.texts.length = 0;
@@ -139,7 +139,7 @@ test('what a press of Write did is shown over the lines, inside the box, until a
   assert.deepEqual(seen.out, [], 'the first click brings the lines back');
   seen.texts.length = 0;
   context.paint();
-  assert.ok(seen.texts.includes('Bass › Filter › Knob a'));
+  assert.ok(seen.texts.includes('Knob a'));
   context.onclick();
   assert.equal(seen.out.length, 1);
   show('written', 'x');

@@ -13,6 +13,7 @@ const lean = (v) => (Math.abs(v) < 0.005 ? 'Even' : `${v < 0 ? 'Low' : 'High'} $
 
 /** Sliders by recipe field. */
 const SLIDERS = {
+  repeats: { label: 'Repeats', hint: '0% is always new, 100% is the same loop every time', text: percent },
   density: { label: 'Density', hint: 'How much happens', text: percent },
   smooth: { label: 'Smooth', hint: '0% has steps and corners, 100% is fully smooth', text: percent },
   chance: { label: 'Chance', hint: 'How often a grid step changes', text: percent },
@@ -22,7 +23,7 @@ const SLIDERS = {
   phase: { label: 'Start point', hint: 'Where in its cycle the shape starts', text: percent },
   jitter: { label: 'Randomness', hint: 'How much repeats differ from each other', text: percent },
 };
-const ORDER = ['shape', 'cycles', 'density', 'chance', 'smooth', 'bendAmount', 'grid', 'swing', 'bias', 'phase', 'jitter', 'repeatBeats'];
+const ORDER = ['shape', 'cycles', 'repeats', 'density', 'chance', 'smooth', 'bendAmount', 'grid', 'swing', 'bias', 'phase', 'jitter', 'repeatBeats'];
 const MAX_WEIGHTS = 32;
 
 /** Recipe fields that change something for this lane. */

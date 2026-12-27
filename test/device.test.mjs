@@ -181,7 +181,7 @@ test('a click on the lines makes the device wide, and the next one narrow again,
   assert.match(seen.window[0], /^live\.thisdevice: setwidth \d+$/, 'first the room, then the places');
   assert.match(seen.window[1], /^thispatcher: script sendbox .*picture presentation_rect 172 8 520 153/);
   press('obj-picture');
-  assert.match(seen.window[2], /^thispatcher: script sendbox .*picture presentation_rect 172 8 210 153/);
+  assert.match(seen.window[2], /^thispatcher: script sendbox .*picture presentation_rect 172 8 180 153/);
   assert.equal(seen.window[3], 'live.thisdevice: setwidth 0');
   assert.deepEqual(seen.node, [], 'Curve\'s own window stays closed');
   assert.deepEqual(placesAfter('obj-places-narrow').places, placesAfter().places);

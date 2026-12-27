@@ -7,11 +7,12 @@
 // the same recipe must give the same points on every machine.
 import { rng, noise2D, weightedIndex } from './random.mjs';
 import { valueAt, slice } from './curve.mjs';
-import { fitBends } from './fit.mjs';
+import { fitLoop } from './fit.mjs';
 import {
   ROUND, SAME_TIME, adjustBend, away, bendTo, clamp01, lean, limit, pickLowest, roundTo, sCurve, stepTime, stretch, stretchAll, tidyPattern,
 } from './pattern.mjs';
 import { together } from './together.mjs';
+import { glideloop, steploop, waves } from './looping.mjs';
 import { breathe, build, gate, kicks, motif, roll, throws, wobble } from './phrases.mjs';
 
 /** @typedef {import('./pattern.mjs').Point} Point */
@@ -26,7 +27,7 @@ const STEPPED = ['grid', 'swing', 'weights'];
 /**
  * `controls`: recipe fields that affect the method. `steppedControls`: fields that also apply when the
  * parameter is stepped. `defaults`: starting values that suit the method. `fillsLength`: covers the whole lane once,
- * so a longer lane needs a new result and not more of the same.
+ * so a longer lane needs a new result and not more of the same. `sharesMovement`: lanes with the same `movement` belong together.
  */
 export const METHODS = [
   {
@@ -102,7 +103,22 @@ export const METHODS = [
   {
     id: 'together', label: 'Together', description: 'All these lanes rise and fall at the same time, and each has a pattern of its own. Randomness is how much of the line is its own.',
     controls: ['seed', ...RANGE, 'density', 'smooth', 'grid', 'swing', 'bias', 'bendAmount', 'jitter', 'movement', 'repeatBeats'], steppedControls: STEPPED,
-    defaults: { density: 0.5, smooth: 0.4, grid: 0.5, jitter: 0.6 },
+    defaults: { density: 0.5, smooth: 0.4, grid: 0.5, jitter: 0.6 }, sharesMovement: true,
+  },
+  {
+    id: 'glideloop', label: 'Glide loop', description: 'A short random loop that glides, and changes a little each time round. At 0% Smooth it jumps. Lanes made at once change at the same moments.',
+    controls: ['seed', ...RANGE, 'repeats', 'density', 'smooth', 'grid', 'swing', 'bias', 'movement', 'repeatBeats'], steppedControls: STEPPED,
+    defaults: { repeats: 0.7, density: 0.6, smooth: 0.8, grid: 0.5 }, sharesMovement: true,
+  },
+  {
+    id: 'steploop', label: 'Step loop', description: 'A short random loop of steps, where each step follows from the last one. It changes a little each time round.',
+    controls: ['seed', ...RANGE, 'repeats', 'grid', 'swing', 'bias', 'repeatBeats'], steppedControls: STEPPED,
+    defaults: { repeats: 0.7, smooth: 0, grid: 0.5 },
+  },
+  {
+    id: 'waves', label: 'Waves', description: 'Smooth and sharp waves that belong together: lanes made at once follow and push each other. Every wave repeats in time with the bar.',
+    controls: ['seed', ...RANGE, 'density', 'bias', 'movement', 'part', 'repeatBeats'], steppedControls: STEPPED,
+    defaults: { density: 0.5, grid: 0.5 }, sharesMovement: true,
   },
   { id: 'drawn', label: 'Drawn', description: 'Points you drew or edited by hand.', controls: ['repeatBeats'], steppedControls: [], defaults: {} },
 ];
@@ -137,7 +153,7 @@ export const GRIDS = [
 
 const BASE_RECIPE = {
   method: 'drift', seed: 1, lo: 0, hi: 1, density: 0.5, smooth: 0.5, grid: 1, swing: 0, chance: 0.5, bias: 0,
-  repeatBeats: 0, weights: null, shape: 'sine', cycles: 4, phase: 0, bendAmount: 0, jitter: 0, movement: 1,
+  repeatBeats: 0, weights: null, shape: 'sine', cycles: 4, phase: 0, bendAmount: 0, jitter: 0, movement: 1, repeats: 0.7, part: 0,
 };
 
 /**
@@ -205,7 +221,8 @@ function tidyRecipe(recipe) {
   return {
     ...full,
     lo: Math.min(a, b), hi: Math.max(a, b),
-    density: unit('density'), smooth: unit('smooth'), swing: unit('swing'), chance: unit('chance'), jitter: unit('jitter'),
+    density: unit('density'), smooth: unit('smooth'), swing: unit('swing'), chance: unit('chance'), jitter: unit('jitter'), repeats: unit('repeats'),
+    part: Math.round(limit(full.part, 0, 9999, 0)),
     phase: unit('phase'), bias: signed('bias'), bendAmount: signed('bendAmount'),
     grid: full.grid > 0 ? limit(full.grid, 1 / 32, 1e6, base.grid) : base.grid,
     cycles: full.cycles > 0 ? limit(full.cycles, 1 / 64, 1e6, 1) : 1,
@@ -312,16 +329,6 @@ function driftFunction(r, pattern) {
 
 function drift(r, pattern) {
   return fitLoop(driftFunction(r, pattern), pattern, []);
-}
-
-/** Fits bends to a function whose end meets its start. Allows more error only if there would be too many points. */
-function fitLoop(f, { length, budget, tolerance }, breaks) {
-  let points;
-  for (let allowed = tolerance; allowed < 0.5; allowed *= 1.5) {
-    points = fitBends(f, { start: 0, end: length, tolerance: allowed, breaks, maxPoints: Infinity });
-    if (points.length <= budget) break;
-  }
-  return points.map((p, i) => (i === points.length - 1 ? { ...p, v: points[0].v } : p));
 }
 
 // --- Arcs ---
@@ -577,7 +584,7 @@ function shape(r, pattern) {
   return slice(tidyPattern(points, drawn * cycleBeats), phase * cycleBeats, phase * cycleBeats + length);
 }
 
-const METHOD_FUNCTIONS = { drift, arcs, steps, wander, pulses, shape, motif, breathe, wobble, gate, kicks, throws, build, roll,
+const METHOD_FUNCTIONS = { drift, arcs, steps, wander, pulses, shape, motif, breathe, wobble, gate, kicks, throws, build, roll, glideloop, steploop, waves,
   together: (r, pattern) => together(r, pattern, METHOD_FUNCTIONS) };
 
 /** Methods whose changes fall between grid steps: how often, in beats, a stepped parameter has to read them. */
@@ -585,7 +592,7 @@ const READ_EVERY = {
   wobble: (grid) => grid / 4, breathe: (grid) => grid / 4, roll: (grid) => grid / 8, throws: (grid) => grid / 2, kicks: (grid) => Math.min(grid, 0.25),
 };
 /** Methods with a jump at the start of a step, which is where a stepped parameter should read them. */
-const READ_AT_START = ['pulses', 'kicks', 'throws', 'gate', 'motif'];
+const READ_AT_START = ['pulses', 'kicks', 'throws', 'gate', 'motif', 'glideloop', 'steploop'];
 
 // --- Stepped parameters ---
 

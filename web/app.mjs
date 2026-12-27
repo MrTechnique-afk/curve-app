@@ -355,8 +355,9 @@ const actions = {
       if (method === 'drawn') return { ...l, recipe: { ...l.recipe, method } };
       const { seed, lo, hi, repeatBeats, weights } = l.recipe;
       // A lane that is given this method alone joins the movement of the lanes that have it already.
-      const { movement } = (s.lanes.find((x) => x.id !== l.id && x.recipe.method === 'together') ?? l).recipe;
-      const recipe = defaultRecipe({ method, seed, movement, lo, hi, repeatBeats, weights, ...more });
+      const isShared = METHODS.find((m) => m.id === method).sharesMovement;
+      const { movement } = ((isShared && s.lanes.find((x) => x.id !== l.id && x.recipe.method === method)) || l).recipe;
+      const recipe = defaultRecipe({ method, seed, movement, part: partOf(l, s), lo, hi, repeatBeats, weights, ...more });
       return within(l, s, timeRange, (x) => regenerate({ ...x, recipe }, s));
     }, labelFor('Method', ids));
   },
@@ -713,13 +714,16 @@ function rerollSelected() {
 
 const varyEvery = () => generateWith('Vary', (l, s, own) => within(l, s, timeRange, (x) => vary(x, s, { amount: ui.varyAmount, seed: own })));
 
+/** The place of a lane among all of them. “Waves” gives each place its own wave. */
+const partOf = (lane, s) => s.lanes.findIndex((l) => l.id === lane.id);
+
 /** Gives the lanes a method and generates them with new seeds. */
 function generate(method, more = {}) {
   masterSeed = randomSeed();
   const name = more.shape ? SHAPES.find((x) => x.id === more.shape).label : METHODS.find((m) => m.id === method).label;
   generateWith(name, (l, s, own) => {
     const { lo, hi, repeatBeats, weights } = l.recipe;
-    const recipe = defaultRecipe({ method, seed: own, movement: movementFor(masterSeed), lo, hi, repeatBeats, weights, ...more });
+    const recipe = defaultRecipe({ method, seed: own, movement: movementFor(masterSeed), part: partOf(l, s), lo, hi, repeatBeats, weights, ...more });
     return within(l, s, timeRange, (x) => regenerate({ ...x, recipe }, s));
   }, { seed: masterSeed });
   render();
