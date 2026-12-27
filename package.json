@@ -1,0 +1,9 @@
+{
+  "name": "curve",
+  "version": "0.8.0",
+  "description": "Writes and randomises automation in Ableton Live",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=18" },
+  "scripts": { "start": "node server.mjs", "sim": "node sim/server.mjs", "test": "node --test" }
+}

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Curve</title>
+<meta name="claude:search" content="Curve draws and randomises automation lanes for Ableton Live. Add controls, set ranges, reroll random curves, bend segments, lock bars, and write to a clip or the Arrangement. Grey control panel with orange lines. An automation editor and random curve generator.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#timeline">Skip to the lanes</a>
+<header class="top">
+  <h1>Curve</h1>
+  <label class="sr-only" for="session-name">Session name</label>
+  <input id="session-name" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+  <button type="button" id="session-menu" aria-haspopup="menu" aria-expanded="false">Session</button>
+  <span class="group">
+    <button type="button" id="undo">Undo</button>
+    <button type="button" id="redo">Redo</button>
+    <button type="button" id="history" aria-haspopup="menu" aria-expanded="false">History</button>
+  </span>
+  <p id="connection" role="status"></p>
+  <button type="button" id="update" class="main" hidden>Update</button>
+  <button type="button" id="view-menu" aria-haspopup="menu" aria-expanded="false">View</button>
+  <button type="button" id="help">Help</button>
+</header>
+<div id="notice" class="notice" role="alert" hidden></div>
+<nav class="panel-tabs" aria-label="Tool panels">
+  <button type="button" data-tab="lanes">Lanes</button>
+  <button type="button" data-tab="generate">Generate</button>
+  <button type="button" data-tab="edit">Edit</button>
+</nav>
+<section class="tools" aria-label="Tools">
+  <section class="panel" data-panel="lanes" aria-labelledby="lanes-title">
+    <div class="panel-head"><h2 id="lanes-title">Lanes</h2><span id="lane-count" class="soft"></span></div>
+    <div class="tool-row">
+      <button type="button" id="map-mode" aria-pressed="false" title="While this is on, each knob you click in Live becomes a lane">Add knobs</button>
+      <button type="button" id="add-list">Choose from list…</button>
+    </div>
+    <div class="tool-row">
+      <button type="button" id="add-existing" title="Load the automation that a Session clip or the Arrangement already has">Load automation…</button>
+      <button type="button" id="song-parts" title="Lines for the parts of a song, on all lanes at once: a build that rises and cuts at the drop, and a level for a verse or a break">Song parts…</button>
+    </div>
+  </section>
+  <section class="panel" data-panel="generate" aria-labelledby="generate-title">
+    <div class="panel-head"><h2 id="generate-title">Generate</h2>
+      <span class="switch" role="group" aria-label="Kind of line">
+        <button type="button" data-makers="random" title="Lines that are different every time">Random</button>
+        <button type="button" data-makers="shapes" title="Regular shapes that repeat">Shapes</button>
+      </span>
+      <span class="for-word">in</span>
+      <span class="switch" role="group" aria-label="Lanes to generate">
+        <button type="button" id="scope-all" title="Every lane that is on and not locked">All unlocked</button>
+        <button type="button" id="scope-selected" title="Only the selected lanes">Selected lanes</button>
+      </span>
+      <span id="generate-place" class="soft"></span>
+    </div>
+    <div class="tool-row makers" id="makers-random" role="group" aria-label="Random lines"></div>
+    <div class="tool-row makers" id="makers-shapes" role="group" aria-label="Shapes">
+      <button type="button" id="save-shape" title="Keeps the active line, or the chosen bars of it, as a shape of your own. It then gets a button here">Save shape…</button>
+    </div>
+    <div class="tool-row">
+      <button type="button" id="reroll-all" title="New random result with the same settings (R)">Reroll</button>
+      <button type="button" id="vary-all" title="Change the details and keep the outlines">Vary</button>
+      <span class="pair"><label class="sr-only" for="vary-amount">Vary by</label><input id="vary-amount" type="range" min="0.05" max="1" step="0.05" title="How much Vary and Spread change"><output id="vary-text" for="vary-amount"></output></span>
+      <button type="button" id="swap" title="Lanes trade their lines">Swap</button>
+      <button type="button" id="opposites" title="Every second lane goes down where the lane above it goes up">Opposites</button>
+      <button type="button" id="spread" title="Gives the other lanes variations of the active lane">Spread lane</button>
+      <span class="pair"><label for="seed-all" title="Used by Reroll. The same seed gives the same result">Seed</label><input id="seed-all" class="seed" type="number" min="0" max="999999" step="1" inputmode="numeric"><button type="button" id="seed-copy">Copy</button></span>
+    </div>
+  </section>
+  <section class="panel" data-panel="edit" aria-labelledby="edit-title">
+    <div class="panel-head"><h2 id="edit-title">Edit</h2><span id="edit-place" class="soft"></span></div>
+    <div class="tool-row">
+      <span class="switch" role="group" aria-label="Pointer" id="pointer-tools"></span>
+      <button type="button" id="copy-line" title="Copy the active lane, or the chosen bars of it (Cmd or Ctrl+C)">Copy</button>
+      <button type="button" id="paste-line" title="Paste into every selected lane (Cmd or Ctrl+V)">Paste</button>
+      <button type="button" id="type-value" title="Click a point first, then type its value, such as 500 Hz. Typing a digit does the same">Value…</button>
+    </div>
+    <div class="tool-row">
+      <button type="button" data-edit="invert" title="High becomes low">Upside down</button>
+      <button type="button" data-edit="reverse" title="Plays it backwards">Reverse</button>
+      <button type="button" data-edit="slower" title="Takes twice as long, so only the first half fits" aria-label="½ speed">½×</button>
+      <button type="button" data-edit="faster" title="Takes half as long and plays twice" aria-label="2× speed">2×</button>
+      <button type="button" data-edit="swing" title="Moves points on every second grid step later. Uses the snap grid">Swing</button>
+      <button type="button" data-edit="flat" title="A level line at the control's present value">Flat line</button>
+    </div>
+  </section>
+</section>
+<p id="map-note" class="map-note" role="status" hidden>Click knobs in Live. Each one becomes a lane. Press Escape or Add knobs to stop. <button type="button" id="add-selected" hidden></button></p>
+<div id="line-choice" class="line-row" hidden><button type="button" id="line-close" title="Hide this row">Done</button></div>
+<div id="offer" class="offer" role="status" hidden><span id="offer-text"></span> <button type="button" id="offer-yes" class="main">Add to the lanes</button> <button type="button" id="offer-no">Not now</button></div>
+<div class="view-row">
+  <span class="pair"><label for="length">Length</label><span class="switch" id="lengths" role="group" aria-label="Length in bars"></span><input id="length" type="number" min="0.25" max="512" step="any" inputmode="decimal"><span>bars</span></span>
+  <span class="pair" id="time-info"></span>
+  <span class="pair"><input id="snap" type="checkbox"><label for="snap">Snap</label><label class="sr-only" for="snap-grid">Snap grid</label><select id="snap-grid"></select></span>
+  <span class="range-actions" id="range-actions">
+    <span id="range-text"></span>
+    <button type="button" id="range-lock"></button>
+    <button type="button" id="range-lock-selected"></button>
+    <button type="button" id="range-zoom">Zoom to bars</button>
+    <button type="button" id="range-clear" title="Clear the chosen bars (Escape)">Clear</button>
+  </span>
+  <span class="group zoom">
+    <button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out (Cmd or Ctrl with the wheel)">−</button>
+    <button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in (Cmd or Ctrl with the wheel)">+</button>
+    <button type="button" id="zoom-fit" title="Show the whole length">Fit</button>
+  </span>
+  <button type="button" id="show-demo" class="toggle" hidden>Simulated Set</button>
+  <button type="button" id="show-tools" class="toggle" title="Show or hide the Lanes, Generate and Edit panels">Tools</button>
+  <button type="button" id="show-settings" class="toggle" aria-controls="inspector">Lane settings</button>
+</div>
+<div class="page">
+  <main id="timeline" tabindex="-1" class="timeline" aria-label="Lanes">
+    <div class="lanes-area">
+      <div class="ruler-row" id="ruler-row"><span class="ruler-label">
+        <button type="button" id="all-lanes" aria-haspopup="menu" aria-expanded="false" title="Select, lock, turn off, remove or fold lanes">All lanes ▾</button>
+        <input id="lane-filter" type="search" placeholder="Find lanes" aria-label="Find lanes by track, device or parameter" autocomplete="off" spellcheck="false">
+        <span id="ruler-label">Bars</span></span></div>
+      <div id="lanes"></div>
+      <div class="playhead-area" aria-hidden="true"><div id="playhead" class="playhead" hidden></div></div>
+    </div>
+  </main>
+</div>
+<div id="scroll-row" class="scroll-row"></div>
+<div id="inspector"></div>
+<footer class="bottom">
+  <div class="above">
+  <section id="report" class="report" aria-label="Result" aria-live="polite" hidden></section>
+  <p id="message" role="status"></p>
+  </div>
+  <p id="write-state"></p>
+  <div class="write-row">
+    <fieldset class="destination">
+      <legend class="sr-only">Write to</legend>
+      <span aria-hidden="true">Write to</span>
+      <span class="pair"><input type="radio" name="destination" id="to-session" value="session"><label for="to-session">Session</label></span>
+      <span class="pair"><input type="radio" name="destination" id="to-arrangement" value="arrangement"><label for="to-arrangement">Arrangement</label></span>
+      <span class="pair" id="scene-choice"><label class="sr-only" for="scene">Scene</label><select id="scene"></select></span>
+      <span class="pair" id="range-choice"><label for="start-bar">from bar</label><input id="start-bar" type="text" inputmode="decimal" autocomplete="off"><button type="button" id="use-loop">Use Live's loop range</button></span>
+    </fieldset>
+    <span class="pair"><input id="auto-write" type="checkbox"><label for="auto-write" title="A moment after each change the lanes are written to Live, so that you hear it. Each write is a step in Live's Undo">Write every change</label></span>
+    <span class="pair" id="write-first-choice"><input id="write-first" type="checkbox"><label for="write-first">Write before playing</label></span>
+    <button type="button" id="stop" title="Live is playing something else" hidden>Stop Live</button>
+    <button type="button" id="play">Play</button>
+    <button type="button" id="variations" title="Write several versions of these lanes, one in each scene, and compare them in Live">Variations in scenes…</button>
+    <button type="button" id="write" class="main">Write</button>
+  </div>
+</footer>
+</body>
+</html>

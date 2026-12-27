@@ -1,0 +1,6 @@
+#!/bin/bash
+# The installer runs this as the user, after Curve.app is in the Applications folder of the user's home.
+app="$2/Curve.app"
+"$app/Contents/MacOS/Curve" --setup || exit 1
+if [ -z "$COMMAND_LINE_INSTALL" ]; then /usr/bin/open "$app"; fi
+exit 0

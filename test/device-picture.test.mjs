@@ -1,0 +1,98 @@
+// The lines on the device: what Curve sends, and the script that draws them. Max's drawing functions are a stand-in.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+import { buildPatcher } from '../device/build-amxd.mjs';
+import { newSession } from '../engine/session.mjs';
+import { pictureOf } from '../web/device-picture.mjs';
+import { placeKey } from '../web/quick.mjs';
+
+const code = readFileSync(new URL('../device/curve-picture.js', import.meta.url), 'utf8');
+
+const line = (id, points, target = {}) => ({ id, on: true, points, target: { trackName: 'Bass', paramName: `Knob ${id}`, ...target } });
+const RISE = [{ t: 0, v: 0, bend: 0 }, { t: 16, v: 1, bend: 0 }];
+const sessionOf = (lanes) => ({ ...newSession(), lengthBeats: 16, lanes });
+
+function startScript(size = [210, 153]) {
+  const seen = { redraws: 0, texts: [], strokes: 0, points: [], out: [] };
+  const none = () => {};
+  const context = vm.createContext({
+    arrayfromargs: (args) => Array.from(args),
+    outlet: (...words) => seen.out.push(words),
+    mgraphics: {
+      size, init: none, set_source_rgba: none, rectangle: none, fill: none, select_font_face: none, set_font_size: none, set_line_width: none,
+      redraw: () => { seen.redraws += 1; }, text_measure: (text) => [text.length * 5, 10], show_text: (text) => seen.texts.push(text),
+      move_to: (x, y) => seen.points.push([x, y]), line_to: (x, y) => seen.points.push([x, y]), stroke: () => { seen.strokes += 1; },
+    },
+  });
+  vm.runInContext(code, context);
+  const send = ({ lanes, bars, more }) => {
+    for (const { name, isWritten, values } of lanes) context.lane(isWritten ? 1 : 0, name, ...values);
+    context.draw(bars, more);
+    context.paint();
+  };
+  return { seen, context, send };
+}
+
+test('a line keeps its direction, its jumps and its peaks', () => {
+  const steps = [{ t: 0, v: 0, bend: 0 }, { t: 8, v: 1, bend: 0, join: 'hold' }, { t: 16, v: 0, bend: 0 }];
+  const spike = [{ t: 0, v: 0, bend: 0 }, { t: 5, v: 0, bend: 0 }, { t: 5.01, v: 1, bend: 0 }, { t: 5.02, v: 0, bend: 0 }, { t: 16, v: 0, bend: 0 }];
+  const { lanes: [rise, step, peak] } = pictureOf(sessionOf([line('a', RISE), line('b', steps), line('c', spike)]), null);
+  assert.deepEqual([rise.values[0], rise.values.at(-1)], [0, 1000]);
+  assert.ok(rise.values.every((v, i) => i === 0 || v >= rise.values[i - 1]));
+  assert.equal(step.values.filter((v) => v > 0 && v < 1000).length, 138, 'only the way down, half of the columns, has values between');
+  assert.equal(Math.max(...peak.values), 1000);
+});
+
+test('it shows lanes that are on, which of them are written, and the track where two names are the same', () => {
+  const lanes = [line('a', RISE), line('b', RISE, { paramName: 'Volume' }), line('c', RISE, { paramName: 'Volume', trackName: 'Pad' }), { ...line('d', RISE), on: false }];
+  const session = sessionOf(lanes);
+  const picture = pictureOf(session, { place: placeKey(session), points: new Map([['a', RISE], ['b', null]]) });
+  assert.deepEqual(picture.lanes.map((l) => [l.name, l.isWritten]), [['Knob a', true], ['Bass Volume', false], ['Pad Volume', false]]);
+  assert.deepEqual([picture.bars, picture.more], [4, 0]);
+  assert.ok(pictureOf(session, { place: 'elsewhere', points: new Map([['a', RISE]]) }).lanes.every((l) => !l.isWritten));
+});
+
+test('the script draws one row for each lane inside its box, and only when the lanes were sent', () => {
+  for (const [count, rows, more] of [[1, 1, 0], [11, 11, 0], [12, 12, 0], [30, 11, 19]]) {
+    const { seen, send } = startScript();
+    const picture = pictureOf(sessionOf(Array.from({ length: count }, (_, i) => line(String(i), RISE))), null);
+    send(picture);
+    assert.deepEqual([picture.lanes.length, picture.more, seen.strokes, seen.redraws], [rows, more, rows, 1]);
+    assert.equal(seen.texts.some((text) => text === `and ${more} more in Curve`), more > 0);
+    assert.ok(seen.points.every(([x, y]) => x >= 0 && x <= 210 && y >= 0 && y <= 153));
+  }
+  const { seen, context, send } = startScript();
+  send({ lanes: [], bars: 0, more: 0 });
+  assert.deepEqual(seen.texts, ['Your lines are shown here.']);
+  context.onclick();
+  assert.deepEqual(seen.out, [[0, 'bang']]);
+});
+
+test('what a press of Write did is shown over the lines, inside the box, until a click or the next message', () => {
+  const { seen, context, send } = startScript();
+  send(pictureOf(sessionOf([line('a', RISE)]), null));
+  const show = (...words) => { seen.texts.length = 0; seen.points.length = 0; context.outcome(...words); context.paint(); return seen.texts.join('|'); };
+  assert.match(show('running', 'Your', 'lines'), /^Writing…\|Your lines$/);
+  assert.match(show('written', '3', 'lanes'), /^Written into Live\|3 lanes$/);
+  assert.match(show('failed', ...'word '.repeat(300).trim().split(' ')), /^Not written\|.*…\|Click here to see the lines again\.$/);
+  assert.ok(seen.points.every(([, y]) => y < 153));
+  assert.match(show('first', 'Open', 'Live.'), /First do this:\|Open Live\./);
+  context.onclick();
+  assert.deepEqual(seen.out, [], 'the first click brings the lines back');
+  seen.texts.length = 0;
+  context.paint();
+  assert.deepEqual(seen.texts, ['Knob a']);
+  context.onclick();
+  assert.equal(seen.out.length, 1);
+  show('written', 'x');
+  assert.equal(show('none'), 'Knob a');
+});
+
+test('the script is in the device, and has no words that jsui does not know', () => {
+  assert.doesNotMatch(code.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, ''), /=>|`|\b(let|const|class|of)\b/);
+  const { boxes, dependency_cache: files } = buildPatcher().patcher;
+  assert.ok(boxes.some(({ box }) => box.maxclass === 'jsui' && box.filename === 'curve-picture.js'));
+  assert.ok(files.some(({ name }) => name === 'curve-picture.js'));
+});

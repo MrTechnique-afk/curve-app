@@ -1,0 +1,106 @@
+name: Mac installer
+
+# Builds the installer, then installs and updates Curve on a Mac. To publish the version that is in package.json, push
+# it to a branch named release/<version> or preview/<version>. Every installed Curve then offers a release as an update.
+# It does not offer a preview. Pull requests start nothing here.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/**', 'preview/**']
+
+permissions:
+  contents: read
+
+jobs:
+  # First on Linux, because GitHub is short of Macs.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test
+
+  installer:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        # The installer is for both kinds of Mac, so it is tried on both. GitHub is short of Macs, most of all from 12 to
+        # 21 UTC, and cancels a job after 15 minutes without one.
+        mac: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.mac }}
+    # The release takes its files from this one.
+    continue-on-error: ${{ matrix.mac != 'macos-26-intel' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test the installer's parts on this Mac
+        run: node --test test/install.test.mjs test/package.test.mjs
+      - name: Build
+        run: scripts/build-pkg.sh
+      - name: Install and update
+        # Ends before the job does, so that the steps after it still show the logs.
+        timeout-minutes: 5
+        run: scripts/check-pkg.sh
+      - name: Try Curve's window
+        # Ends before the job does, so that the steps after it still show the logs.
+        timeout-minutes: 5
+        run: scripts/check-window.sh
+      - name: Show the pictures in the log, for those who can read only that
+        if: ${{ !cancelled() }}
+        run: |
+          for picture in dist/window-check/*.png; do
+            sips -Z 1100 -s format jpeg -s formatOptions 45 "$picture" --out picture.jpg >/dev/null
+            echo "PICTURE $(basename "$picture") $(base64 -i picture.jpg | tr -d '\n')"
+          done
+      - name: Keep the pictures and logs of the window
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-${{ matrix.mac }}
+          path: |
+            dist/window-check/*.png
+            dist/window-check/*.log
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.mac }}
+          path: |
+            dist/Curve-*.pkg
+            dist/Curve-*.zip
+          retention-days: 30
+
+  release:
+    # The Intel Mac's result is needed. Its file is only there when all its checks passed.
+    if: ${{ !failure() && (startsWith(github.ref_name, 'release/') || startsWith(github.ref_name, 'preview/')) }}
+    needs: installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-macos-26-intel
+          path: dist
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          case "$GITHUB_REF_NAME" in release/*|preview/*) test "${GITHUB_REF_NAME#*/}" = "$version";; esac
+          awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          test -s notes.md
+          if [ "${GITHUB_REF_NAME%%/*}" = release ]; then
+            gh release create "v$version" --target "$GITHUB_SHA" --title "Curve $version" --notes-file notes.md "dist/Curve-$version.pkg" "dist/Curve-$version.zip"
+          else
+            mv "dist/Curve-$version.pkg" "dist/Curve-$version-preview.pkg"
+            gh release create "v$version-preview" --target "$GITHUB_SHA" --prerelease --title "Curve $version preview" --notes-file notes.md "dist/Curve-$version-preview.pkg"
+          fi
