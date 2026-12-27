@@ -5,8 +5,7 @@ const ask = (address, body) => fetch(`/device/${address}`, {
 });
 
 /**
- * @param {{run:(order:{action:string, target?:object}, early:(text:string) => void) => Promise<{ok:boolean, text:string}>, flush:() => Promise<any>, onSaved:(revision:string) => void, onAdding:(on:boolean) => void}} options
- *   `run` calls `early` when the user has to decide something first, so that the device can say so meanwhile;
+ * @param {{run:(order:{action:string, target?:object}) => Promise<{ok:boolean, text:string}>, flush:() => Promise<any>, onSaved:(revision:string) => void, onAdding:(on:boolean) => void}} options
  *   `flush` saves what `run` changed, because the device reads the length and Auto from the file after the answer;
  *   `onAdding`: Add Knobs on the device is on or off;
  *   `onSaved`: the server's file may hold other lanes than this page
@@ -24,7 +23,7 @@ export function listenToDevice({ run, flush, onSaved, onAdding }) {
     try {
       // The server does the task itself when this page was too slow, for example because its window is closed.
       if (!(await ask('take', { id })).ok) return;
-      const answer = await run(order, (text) => { ask('done', { id, ok: false, outcome: 'first', text }).catch(() => {}); })
+      const answer = await run(order)
         .catch((error) => ({ ok: false, text: error?.message || 'Something went wrong. Try again.' }));
       await flush();
       await ask('done', { id, ...answer });

@@ -1,4 +1,4 @@
-// Draws the lanes on the Curve device, and larger in the window that a click on them opens. Runs in Max's [jsui], which knows only older JavaScript, so there is no
+// Draws the lanes on the Curve device, and wider when a click has made the device wide. Runs in Max's [jsui], which knows only older JavaScript, so there is no
 // let, const or arrow function here. curve-server.js sends the lanes when they have changed, and only "draw" draws.
 /* global mgraphics, outlet, arrayfromargs */
 autowatch = 0;
@@ -9,7 +9,7 @@ mgraphics.autofill = 0;
 
 /** The room for names beside the lines, where there is none above them. */
 var NAME_WIDTH = 62;
-var LARGE_NAME_WIDTH = 190;
+var LARGE_NAME_WIDTH = 130;
 /** From this height, a row has its name above the line. From the second one, the values of the control stand beside it too. */
 var NAME_ABOVE = 30;
 var AXIS_FROM = 58;
@@ -32,8 +32,11 @@ var OUTCOMES = {
   failed: { title: 'Not written', colour: RED, hint: 'Click here to see the lines again.' },
   partly: { title: 'Only partly written', colour: RED, hint: 'Click here to see the lines again.' },
   unsure: { title: 'Look in Live', colour: WAITING, hint: 'Click here to see the lines again.' },
+  ask: { title: 'Are you sure?', colour: WAITING, hint: '', isQuestion: true },
   first: { title: 'Not yet. First do this:', colour: WAITING, hint: 'Click here to see the lines again.' }
 };
+/** The buttons under a question: their left edge, width and answer. */
+var BUTTON_HEIGHT = 20;
 var said = null;
 
 var coming = [];
@@ -41,7 +44,6 @@ var lanes = [];
 var bars = 0;
 var beats = 4;
 var more = 0;
-var place = '';
 /** What the mouse is over: a place in a row, or null. */
 var over = null;
 
@@ -59,14 +61,13 @@ function texts() {
   if (coming.length) coming[coming.length - 1].texts = arrayfromargs(arguments);
 }
 
-/** draw <number of bars> <number of lanes that have no row> <beats in a bar> <where Write puts the lanes> */
+/** draw <number of bars> <number of lanes that have no row> <beats in a bar> */
 function draw(barCount, moreCount, beatCount) {
   lanes = coming;
   coming = [];
   bars = Number(barCount);
   more = Number(moreCount);
   beats = Number(beatCount) || 4;
-  place = arrayfromargs(arguments).slice(3).join(' ');
   over = null;
   mgraphics.redraw();
 }
@@ -75,12 +76,25 @@ function draw(barCount, moreCount, beatCount) {
 function outcome() {
   var words = arrayfromargs(arguments);
   var kind = OUTCOMES[words[0]];
-  said = kind ? { title: kind.title, colour: kind.colour, hint: kind.hint, text: words.slice(1).join(' ') } : null;
+  said = kind ? { title: kind.title, colour: kind.colour, hint: kind.hint, isQuestion: kind.isQuestion, text: words.slice(1).join(' ') } : null;
   mgraphics.redraw();
 }
 
-/** On the device a click opens the larger window. In that window nothing listens to it. */
-function onclick() {
+function answerButtons() {
+  var width = mgraphics.size[0];
+  var each = Math.min(120, (width - 30) / 2);
+  return [{ text: 'Cancel', answer: 'no', left: 12, width: each }, { text: 'Write', answer: 'yes', left: 18 + each, width: each }];
+}
+
+/** A click on the lines makes the device wide or narrow. */
+function onclick(x, y) {
+  if (said && said.isQuestion) {
+    var buttons = answerButtons();
+    for (var i = 0; i < buttons.length; i += 1) {
+      if (y >= mgraphics.size[1] - BUTTON_HEIGHT - 8 && x >= buttons[i].left && x < buttons[i].left + buttons[i].width) outlet(0, 'answer', buttons[i].answer);
+    }
+    return;
+  }
   if (said && said.hint) { said = null; mgraphics.redraw(); } else outlet(0, 'bang');
 }
 
@@ -122,13 +136,13 @@ function layout() {
   var width = mgraphics.size[0];
   var height = mgraphics.size[1];
   var isLarge = width > 400;
-  var size = isLarge ? 12 : 9.5;
-  var top = isLarge ? 26 : 0;
-  var bottom = isLarge ? 18 : 12;
+  var size = isLarge ? 11 : 9.5;
+  var top = 0;
+  var bottom = isLarge ? 14 : 12;
   var row = (height - top - bottom) / Math.max(1, lanes.length + (more > 0 ? 1 : 0));
   var isAbove = row >= NAME_ABOVE;
   var left = isAbove ? 5 : (isLarge ? LARGE_NAME_WIDTH : NAME_WIDTH) + 6;
-  if (row >= AXIS_FROM) left = isLarge ? 70 : 48;
+  if (row >= AXIS_FROM) left = isLarge ? 62 : 48;
   return {
     isLarge: isLarge, size: size, top: top, bottom: bottom, row: row, isAbove: isAbove, hasAxis: row >= AXIS_FROM,
     left: left, width: width - left - 5, head: isAbove ? size + (row >= AXIS_FROM ? 9 : 4) : 2
@@ -156,23 +170,22 @@ function paint() {
     write('Your lines are shown here.', 6, height / 2 + 3, width - 12);
     return;
   }
-  if (plan.isLarge) write(place, 8, 17, width - 16);
   drawBars(plan, height);
   for (var i = 0; i < lanes.length; i += 1) drawRow(lanes[i], i, plan, width);
   if (more > 0) write('and ' + more + ' more in Curve', 5, height - plan.bottom - plan.row / 2 + 3, width - 10);
-  if (!plan.isLarge) drawExpand(width);
+  drawExpand(width, plan.isLarge);
 }
 
 function drawRow(item, i, plan, width) {
   var top = plan.top + plan.row * i;
   var isOver = over && over.row === i;
-  if (i > 0 || plan.isLarge) { colour(GRID); mgraphics.rectangle(0, Math.round(top), width, 1); mgraphics.fill(); }
+  if (i > 0) { colour(GRID); mgraphics.rectangle(0, Math.round(top), width, 1); mgraphics.fill(); }
   if (plan.isAbove) {
     colour(BACK);
     mgraphics.rectangle(0, Math.round(top) + 1, width, plan.size + 4);
     mgraphics.fill();
     // The first row on the device has the sign for the larger view at its right end.
-    var end = width - 6 - (!plan.isLarge && i === 0 ? 14 : 0);
+    var end = width - 6 - (i === 0 ? 14 : 0);
     var right = fit(isOver ? textUnderMouse() : item.low === item.high ? item.low : item.low + ' to ' + item.high, (end - 5) * 0.6);
     var room = end - widthOf(right) - 13;
     write(right, end - widthOf(right), top + plan.size + 2, width, isOver ? TEXT : DIM);
@@ -198,8 +211,8 @@ function drawRow(item, i, plan, width) {
   mgraphics.fill();
 }
 
-/** Two corners that point outwards: a click shows the lines larger. */
-function drawExpand(width) {
+/** Two corners that point outwards, or inwards when the device is wide. */
+function drawExpand(width, isLarge) {
   var x = width - 13;
   var y = 3;
   colour(BACK);
@@ -207,6 +220,13 @@ function drawExpand(width) {
   mgraphics.fill();
   colour(TEXT);
   mgraphics.set_line_width(1);
+  if (isLarge) {
+    mgraphics.move_to(x + 5, y); mgraphics.line_to(x + 5, y + 4); mgraphics.line_to(x + 9, y + 4);
+    mgraphics.stroke();
+    mgraphics.move_to(x, y + 6); mgraphics.line_to(x + 4, y + 6); mgraphics.line_to(x + 4, y + 10);
+    mgraphics.stroke();
+    return;
+  }
   mgraphics.move_to(x + 4, y + 0.5); mgraphics.line_to(x + 8.5, y + 0.5); mgraphics.line_to(x + 8.5, y + 5);
   mgraphics.stroke();
   mgraphics.move_to(x + 0.5, y + 4); mgraphics.line_to(x + 0.5, y + 8.5); mgraphics.line_to(x + 5, y + 8.5);
@@ -240,6 +260,16 @@ function drawOutcome(width, height) {
   if (lines.length > most) { lines = lines.slice(0, most); lines[most - 1] += '…'; }
   for (var i = 0; i < lines.length; i += 1) write(lines[i], 12, 36 + i * 12, width - 14);
   if (said.hint) { colour(WRITTEN); mgraphics.move_to(12, height - 6); mgraphics.show_text(said.hint); }
+  if (!said.isQuestion) return;
+  var buttons = answerButtons();
+  for (var k = 0; k < buttons.length; k += 1) {
+    var top = height - BUTTON_HEIGHT - 6;
+    colour(k === 1 ? WAITING : GRID);
+    mgraphics.rectangle(buttons[k].left, top, buttons[k].width, BUTTON_HEIGHT);
+    mgraphics.fill();
+    var room = (buttons[k].width - widthOf(buttons[k].text)) / 2;
+    write(buttons[k].text, buttons[k].left + room, top + BUTTON_HEIGHT / 2 + 3, buttons[k].width, k === 1 ? BACK : TEXT);
+  }
 }
 
 /** A line at each bar, or at each 2nd, 4th or later one where numbers would touch. The numbers are under the lines. */
@@ -253,7 +283,7 @@ function drawBars(plan, height) {
     colour(GRID);
     mgraphics.rectangle(x, plan.top, 1, end - plan.top);
     mgraphics.fill();
-    write(String(bar + 1), x + 1, height - (plan.isLarge ? 5 : 3), least, DIM);
+    write(String(bar + 1), x + 1, height - (plan.isLarge ? 4 : 3), least, DIM);
   }
 }
 

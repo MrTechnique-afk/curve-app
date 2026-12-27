@@ -9,6 +9,7 @@ import { addKnob, loadFirst, selectedAutomation } from './web/knobs.mjs';
 import { unpackWrite } from './web/last-write.mjs';
 import { createMapMode } from './web/map-mode.mjs';
 import { pictureOf } from './web/device-picture.mjs';
+import { AUTO_ASKS, parseOwn } from './web/write-check.mjs';
 import { learnScale } from './web/scales.mjs';
 import { NO_LANES, autoText, autoWaits, isOwnButton, isQuickAction, placeKey, quickChange, settle, whereToSee, writeText, writeWithoutPage } from './web/quick.mjs';
 
@@ -33,10 +34,8 @@ export function createDeviceControl({ store, call, keeper }) {
   const tasks = new Map();
   let nextId = 1;
   let last = Promise.resolve();
-  /** Curve's own lines in the Arrangement, from the last write made here. */
+  /** What Curve may replace in the Arrangement, after the last write made here. */
   let own = null;
-  /** Live gives out its ids again after a restart, and this starts with Live, so older ones are not trusted. */
-  const started = Date.now();
   /** Sessions from before changes made here, for Undo. They only count while the file is as this left it. */
   let past = [];
   let leftAt = null;
@@ -111,7 +110,7 @@ export function createDeviceControl({ store, call, keeper }) {
 
   // --- Without a page ---
 
-  async function runHere({ action, target }) {
+  async function runHere({ action, target, sure }) {
     const { value, revision } = await store.read();
     if (value.version > 1) return { ok: false, outcome: 'first', text: 'Your lanes were saved by a newer version of Curve. Open that version.' };
     if (revision !== leftAt) past = [];
@@ -123,8 +122,9 @@ export function createDeviceControl({ store, call, keeper }) {
     // The page keeps a copy of what it cannot read, so it has to open first.
     if (!session || problems.length) return { ok: false, outcome: 'first', text: `Some of your lanes could not be read. ${OPEN_FIRST}` };
     if (action === 'write') {
-      const result = await write(session, value.ui);
-      if (result.ok) await save({ ...value, ui: { ...value.ui, wroteTo: session.destination, own, lastWrite: kept, ...(value.ui?.autoWrite && { autoPlace: placeKey(session) }) } }, revision);
+      const result = await write(session, value.ui, sure);
+      // Also after a write that failed in part, so that nobody is asked again about what was written.
+      if (lastWrite) await save({ ...value, ui: { ...value.ui, own, ...(result.ok && { wroteTo: session.destination, lastWrite: kept, ...(value.ui?.autoWrite && { autoPlace: placeKey(session) }) }) } }, revision);
       return result.ok ? { ...result, text: `${result.text} ${whereToSee(session)}` } : result;
     }
     if (isAdding) return addHere(action, target, { value, session, revision });
@@ -142,10 +142,10 @@ export function createDeviceControl({ store, call, keeper }) {
     return value.ui?.autoWrite ? writeChange(value.ui, next, text) : { ok: true, text: `${text} Not written yet.` };
   }
 
-  async function write(session, ui) {
+  async function write(session, ui, sure) {
     lastWrite = null;
     kept = null;
-    return writeWithoutPage(link, session, (report, lines, packed) => { lastWrite = report; own = lines; kept = packed; }, [own, ui?.own?.time > started ? ui.own : null]);
+    return writeWithoutPage(link, session, { own: parseOwn(ui?.own), sure, onReport: (report, lines, packed) => { lastWrite = report; own = lines; kept = packed; } });
   }
 
   /** Writes a change, unless it would go to another place than the last write, or the last write was undone in Live. */
@@ -154,8 +154,8 @@ export function createDeviceControl({ store, call, keeper }) {
     const written = await write(session, ui);
     const { value, revision } = await store.read();
     // Without this the page only says that something changed in Live, so a file that was just changed is left alone.
-    if (kept) await save({ ...value, ui: { ...value.ui, lastWrite: kept } }, revision).catch((error) => { if (error.errorCode !== 'conflict') throw error; });
-    return { ok: written.ok, text: `${text} ${written.text}` };
+    if (kept) await save({ ...value, ui: { ...value.ui, own, lastWrite: kept } }, revision).catch((error) => { if (error.errorCode !== 'conflict') throw error; });
+    return { ok: written.ok, text: `${text} ${written.outcome === 'ask' ? AUTO_ASKS : written.text}` };
   }
 
   async function addHere(action, target, { value, session: saved, revision }) {
@@ -247,10 +247,12 @@ export function createDeviceControl({ store, call, keeper }) {
   }
 
   /** The first thing a new user presses may be Write. How to connect to Live comes before how to add lanes. */
-  async function writeNow() {
+  async function writeNow(sure) {
     const { live, problems } = await link.status();
     if (!live) return { ok: false, outcome: 'first', text: problems.join(' ') };
-    const result = await act({ action: 'write' });
+    const result = await act({ action: 'write', ...(sure !== undefined && { sure }) });
+    // A device from before 0.8.2 has no place for a question.
+    if (result.outcome === 'ask' && sure === undefined) return { ok: false, outcome: 'first', text: `${result.text} Click Open Curve and press Write there to decide.` };
     // The device shows what each press of Write did, by one of the OUTCOMES in device/curve-picture.js.
     return { ...result, outcome: result.ok ? 'written' : result.outcome ?? 'failed' };
   }
@@ -307,10 +309,11 @@ export function createDeviceControl({ store, call, keeper }) {
 
   return {
     isAction: isQuickAction,
-    run: (action) => inTurn(() => {
+    /** `sure`: the key of the question that the user said yes to, or '' from a device that can ask one. */
+    run: (action, { sure } = {}) => inTurn(() => {
       if (action === 'knobs') return switchKnobs();
       knobs.stop();
-      return action === 'write' ? writeNow() : act({ action });
+      return action === 'write' ? writeNow(sure) : act({ action });
     }),
     /** For the device, which asks this again and again while knobs are added. */
     stopAdding() {

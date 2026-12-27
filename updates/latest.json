@@ -1,6 +1,6 @@
 {
-  "version": "0.8.1",
-  "sha256": "dc6e54a460e4344f9fdf243d28648923819c5743ecea476e0b26034a38bce332",
+  "version": "0.8.2",
+  "sha256": "a103ee0ebc0c37294a12bb2005b1b5a04d0063f469608cb9d33b59a03eb58272",
   "windowSource": "34cfba82265dfb8e2cebf574c66b89040b739c086ff4ce1cf0c4a803254639d1 5756d5c6d58f4afacea72617b689cf36e81ef7d67255ff9c80ab54020278cb0e",
-  "notes": "- After this update, save your Set and open it again. Until then, the device looks as it did before.\n- The lines on the device say more: the name of the knob, how far the line goes, the scale of the knob in its own units, and bar numbers. Hold the mouse over a line to read the bar, the beat and the value there.\n- Click the lines on the device to see them larger, in a small window above Live. It also shows where Write puts them. Open Curve still opens the whole program.\n- The device says \"Curve is ready\" and no longer a port number. The port is in the Max Console.\n- On a MIDI track without an instrument, Curve now says that Live has no Volume, Pan or Send to automate there, before it changes anything. Before, it wrongly blamed Lock Envelopes."
+  "notes": "- After this update, save your Set and open it again. Until then, the device looks as it did before.\n- The question before a write is short: \"Are you sure?\", which controls, and which bars. The rest is under Details.\n- It comes once for each place in the Arrangement, and not at every write. Curve asks when it cannot know whether the automation there is yours, or when a clip has to be cut. It remembers your yes until Live or the Set is opened again, also after Undo.\n- The device can ask it too, with Write and Cancel over the lines, so Curve's window can stay closed.\n- With Auto on, Curve never answers that question for you. It waits until you press Write once.\n- A click on the lines now makes the device itself wide, and the next click narrow. The separate window is gone.\n- What is shown after a write is shorter."
 }

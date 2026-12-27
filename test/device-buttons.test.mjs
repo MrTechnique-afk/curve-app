@@ -180,6 +180,22 @@ test('each press of Write ends as written, not written, or something to do first
   assert.equal(kind, 'first', 'Live could not be read, so nothing was sent');
 });
 
+test('the device can answer a question about a write, and an older device is sent to the window', async () => {
+  await save({ version: 1, session: { ...session, destination: { kind: 'arrangement', startBeat: 0 } } });
+  const write = async (sure) => (await ask('', { do: 'write', ...(sure !== undefined && { sure }) })).json();
+  const old = await write();
+  assert.deepEqual([old.ok, old.outcome], [false, 'first']);
+  assert.match(old.text, /Click Open Curve and press Write there/);
+  const question = await write('');
+  assert.deepEqual([question.ok, question.outcome], [false, 'ask']);
+  assert.equal((await write('1')).outcome, 'ask', 'a yes to another question');
+  assert.equal((await write(question.key)).outcome, 'written');
+  assert.equal((await write('')).outcome, 'written', 'the answer is kept');
+  const page = await openPage(async ({ id, sure }) => { await ask('/take', { id }); await ask('/done', { id, ok: false, outcome: 'ask', key: `k${sure}`, text: 'page' }); });
+  assert.deepEqual(await write('7'), { ok: false, outcome: 'ask', key: 'k7', text: 'page' });
+  await page.close();
+});
+
 test('a page says what a press of Write did, and other words are not passed on', async () => {
   for (const [sent, wanted] of [['first', 'first'], ['unsure', 'unsure'], ['partly', 'partly'], [undefined, 'failed'], ['<b>', 'failed']]) {
     const page = await openPage(async ({ id }) => { await ask('/take', { id }); await ask('/done', { id, ok: false, outcome: sent, text: 'page' }); });

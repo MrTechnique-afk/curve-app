@@ -55,6 +55,7 @@ function runPatcher() {
       else send(id, 0, text);
       return;
     }
+    if (box.maxclass === 'toggle') { memory.set(id, !memory.get(id)); send(id, 0, memory.get(id) ? 1 : 0); return; }
     if (box.maxclass === 'live.text') { assert.match(value, /^set [01]$/); assert.equal(box.mode, 1); seen.lit[id] = value === 'set 1'; }
     if (id === 'obj-title-length') seen.title = value.replace('set ', '');
     if (box.maxclass !== 'newobj') return;
@@ -64,7 +65,7 @@ function runPatcher() {
     else if (name === 'prepend') {
       if (id === 'obj-set') seen.status.push(value);
       if (id === 'obj-actions-first') seen.outcomes.push(value);
-      send(id, 0, `set ${value}`);
+      send(id, 0, `${args.join(' ')} ${value}`);
     }
     else if (name === 'gate') {
       if (inlet === 0) memory.set(id, Number(value));
@@ -78,13 +79,18 @@ function runPatcher() {
       const [first, ...rest] = String(value).split(' ');
       const found = args.indexOf(first);
       send(id, found < 0 ? args.length : found, found < 0 ? value : rest.join(' ') || 'bang');
-    } else if (name === 'pcontrol' || name === 'p') {
-      seen.window.push(`${name} ${inlet}: ${value}`);
+    } else if (name === 'sel') {
+      const found = args.indexOf(String(value));
+      send(id, found < 0 ? args.length : found, found < 0 ? value : 'bang');
+    } else if (name === 'deferlow') send(id, 0, value);
+    else if (name === 'thispatcher' || name === 'live.thisdevice') {
+      seen.window.push(`${name}: ${value}`);
     } else throw new Error(`The test does not know ${name}`);
   }
   return {
     seen,
     click: () => send('obj-button', 0, 'bang'),
+    answer: (word) => send('obj-picture', 0, `answer ${word}`),
     press: (id) => send(id, 0, 'bang'),
     fromScript: (text) => send('obj-node', 0, text),
     fromMax: (text) => send('obj-node', 1, text),
@@ -152,29 +158,52 @@ test('the script lights the length and Auto, and a click that does not reach it 
   assert.ok(Object.values(seen.lit).every((on) => !on));
 });
 
-test('a click on the lines opens the larger window and then puts it above Live, also before the script runs', () => {
-  const { seen, press, fromScript } = runPatcher();
+/** Where each box with a place is, narrow or wide, after the messages that the patcher sends. */
+function placesAfter(id) {
+  const boxes = buildPatcher().patcher.boxes.map(({ box }) => box);
+  const shown = boxes.filter((box) => box.presentation);
+  const places = new Map(shown.map((box) => [box.varname ?? box.id, box.presentation_rect]));
+  for (const part of id ? boxes.find((box) => box.id === id).text.split(', ') : []) {
+    const [, name, numbers] = /^script sendbox (\S+) presentation_rect ([\d ]+)$/.exec(part);
+    assert.ok(places.has(name), name);
+    places.set(name, numbers.split(' ').map(Number));
+  }
+  return { shown, places: [...places] };
+}
+
+test('a click on the lines makes the device wide, and the next one narrow again, also before the script runs', () => {
+  const { seen, press } = runPatcher();
   press('obj-picture');
-  assert.deepEqual(seen.window, ['pcontrol 0: open', 'p 1: bang']);
+  assert.match(seen.window[0], /^live\.thisdevice: setwidth \d+$/, 'first the room, then the places');
+  assert.match(seen.window[1], /^thispatcher: script sendbox .*picture presentation_rect 172 8 520 153/);
+  press('obj-picture');
+  assert.match(seen.window[2], /^thispatcher: script sendbox .*picture presentation_rect 172 8 210 153/);
+  assert.equal(seen.window[3], 'live.thisdevice: setwidth 0');
   assert.deepEqual(seen.node, [], 'Curve\'s own window stays closed');
-  fromScript('picture draw 4 0');
-  assert.equal(seen.window.at(-1), 'p 0: draw 4 0', 'it gets the same lines as the device');
-  const { patcher } = buildPatcher().patcher.boxes.map(({ box }) => box).find((box) => box.id === 'obj-expanded');
-  const boxes = new Map(patcher.boxes.map(({ box }) => [box.id, box]));
-  for (const { patchline: { source, destination } } of patcher.lines) assert.ok(boxes.has(source[0]) && boxes.has(destination[0]));
-  assert.match(boxes.get('obj-float').text, /window flags float.*window exec, front$/);
-  assert.equal(boxes.get('obj-large-picture').filename, 'curve-picture.js');
+  assert.deepEqual(placesAfter('obj-places-narrow').places, placesAfter().places);
+  const width = Number(/\d+$/.exec(seen.window[0]));
+  const right = Math.max(...placesAfter('obj-places-wide').places.map(([, [x, , w]]) => x + w));
+  assert.ok(width >= right && width < right + 20, `${width} for ${right}`);
 });
 
-test('the layout fits a device, nothing overlaps, and no text has a stored number of lines', () => {
-  const boxes = buildPatcher().patcher.boxes.map(({ box }) => box).filter((box) => box.presentation);
-  for (const box of boxes) {
-    assert.equal(box.linecount ?? box.presentation_linecount, undefined, `${box.id}: Max would make the box narrower to keep the count`);
-    const [x, y, w, h] = box.presentation_rect;
-    assert.ok([x, y, w, h].every(Number.isInteger) && x >= 0 && y >= 0 && y + h <= 169, box.id);
-    for (const other of boxes) {
-      const [x2, y2, w2, h2] = other.presentation_rect;
-      if (other !== box) assert.ok(x >= x2 + w2 || x2 >= x + w || y >= y2 + h2 || y2 >= y + h, `${box.id} and ${other.id}`);
+test('a yes or no to a question reaches the script', () => {
+  const { seen, click, fromScript, answer } = runPatcher();
+  click();
+  fromScript('state Curve is ready.');
+  answer('yes');
+  assert.equal(seen.node.at(-1), 'action answer yes');
+  assert.deepEqual(seen.window, []);
+});
+
+test('the layout fits a device, narrow and wide, nothing overlaps, and no text has a stored number of lines', () => {
+  for (const box of placesAfter().shown) assert.equal(box.linecount ?? box.presentation_linecount, undefined, `${box.id}: Max would make the box narrower to keep the count`);
+  for (const id of [undefined, 'obj-places-wide']) {
+    const { places } = placesAfter(id);
+    for (const [name, [x, y, w, h]] of places) {
+      assert.ok([x, y, w, h].every(Number.isInteger) && x >= 0 && y >= 0 && y + h <= 169, name);
+      for (const [other, [x2, y2, w2, h2]] of places) {
+        if (other !== name) assert.ok(x >= x2 + w2 || x2 >= x + w || y >= y2 + h2 || y2 >= y + h, `${name} and ${other}`);
+      }
     }
   }
 });
@@ -276,7 +305,10 @@ test('the device opens the window: before Curve runs, while it runs, and after i
   device.child.stdin.write('action write\n');
   await until(() => /^picture outcome first .*\w/m.test(device.output), () => device.output);
   assert.match(device.output, /^picture outcome running /m);
-  assert.equal(device.output.match(/^picture draw 16 0 4 There are no lanes yet\..*$/gm).length, 1, 'an empty picture is sent once');
+  assert.equal(device.output.match(/^picture draw 16 0 4$/gm).length, 1, 'an empty picture is sent once');
+
+  device.child.stdin.write('action answer yes\n');
+  await until(() => /changed since that question/.test(device.status()), () => device.output);
 
   await home.quit();
   device.click();

@@ -117,41 +117,12 @@ function label(id, text, patching, presentation, extra = {}) {
 function divider(left, i) {
   return {
     box: {
-      id: `obj-divider-${i}`, maxclass: 'live.line', orientation: 0, justification: 1, numinlets: 1, numoutlets: 0,
+      id: `obj-divider-${i}`, varname: `divider-${i}`, maxclass: 'live.line', orientation: 0, justification: 1, numinlets: 1, numoutlets: 0,
       patching_rect: [700 + i * 20, 20, 5, 100], presentation: 1, presentation_rect: [left, 8, 5, 153],
     },
   };
 }
 
-/** The larger graph, in a window of its own. Live has no such view for devices that are made in Max. */
-const EXPANDED = [100, 100, 720, 420];
-function expandedWindow() {
-  return object('obj-expanded', 'p "Curve lines"', [560, 700, 110, 22], 2, [], {
-    patcher: {
-      fileversion: 1,
-      appversion: { major: 9, minor: 0, revision: 0, architecture: 'x64', modernui: 1 },
-      classnamespace: 'box',
-      rect: EXPANDED,
-      openrect: EXPANDED,
-      openinpresentation: 1,
-      toolbarvisible: 0,
-      statusbarvisible: 0,
-      enablehscroll: 0,
-      enablevscroll: 0,
-      boxes: [
-        { box: { id: 'obj-in-lines', maxclass: 'inlet', index: 1, numinlets: 0, numoutlets: 1, outlettype: [''], patching_rect: [20, 440, 30, 30] } },
-        { box: { id: 'obj-in-opened', maxclass: 'inlet', index: 2, numinlets: 0, numoutlets: 1, outlettype: ['bang'], patching_rect: [200, 440, 30, 30] } },
-        // It stays above Live, has one size, and comes to the front when it was open already.
-        message('obj-float', 'window flags float, window flags nogrow, window flags nozoom, window exec, front', [200, 480, 420, 22]),
-        object('obj-window', 'thispatcher', [200, 510, 70, 22], 1, ['', '']),
-        pictureBox('obj-large-picture', [0, 0, EXPANDED[2], EXPANDED[3]], [0, 0, EXPANDED[2], EXPANDED[3]]),
-      ],
-      lines: [line('obj-in-lines', 0, 'obj-large-picture', 0), line('obj-in-opened', 0, 'obj-float', 0), line('obj-float', 0, 'obj-window', 0)],
-    },
-  });
-}
-
-/** The same script draws the lines on the device and in the window. It shows more where it has more room. */
 function pictureBox(id, patching, presentation, extra = {}) {
   return {
     box: {
@@ -161,6 +132,31 @@ function pictureBox(id, patching, presentation, extra = {}) {
   };
 }
 
+/**
+ * The wide device: the lines have more than twice the room, the lengths and Write follow them, and then the buttons that
+ * change the lanes. So Write stays in sight in a chain that does not show the whole device.
+ */
+const WIDE_PICTURE = 520;
+const GROWTH = WIDE_PICTURE - PICTURE[2];
+const LAST_WIDTH = DIVIDERS[3] - DIVIDERS[1];
+const WIDE_WIDTH = LAST.left + LAST.width + GROWTH + 11;
+/** How far to the right a box goes when the device gets wide. */
+function shiftOf(left) {
+  if (left < DIVIDERS[1]) return 0;
+  // The columns between the lines and Write change places with it.
+  return left < DIVIDERS[3] ? GROWTH + (LAST.left + LAST.width + 14 - DIVIDERS[3]) : GROWTH - LAST_WIDTH;
+}
+/** One message for each width, with the place of everything that moves. */
+function placeMessages(boxes) {
+  const moving = boxes.map(({ box }) => box).filter((box) => box.presentation && (box.id === 'obj-picture' || shiftOf(box.presentation_rect[0])));
+  const wide = ({ id, presentation_rect: [x, y, w, h] }) => (id === 'obj-picture' ? [x, y, WIDE_PICTURE, h] : [x + shiftOf(x), y, w, h]);
+  const text = (placeOf) => moving.map((box) => `script sendbox ${box.varname} presentation_rect ${placeOf(box).join(' ')}`).join(', ');
+  return [
+    message('obj-places-wide', text(wide), [560, 760, 200, 22]),
+    message('obj-places-narrow', text((box) => box.presentation_rect), [780, 760, 200, 22]),
+  ];
+}
+
 /** Each button has a message of its own, and all go through one gate, which knows whether the script runs. */
 function actionButtons() {
   const boxes = [];
@@ -168,7 +164,7 @@ function actionButtons() {
   const names = {};
   SECTIONS.forEach(({ id: section, title, buttons }, row) => {
     const y = 700 + row * 100;
-    boxes.push(label(`obj-title-${section}`, title, [20, y - 24, 160, 18], TITLES[section]));
+    boxes.push(label(`obj-title-${section}`, title, [20, y - 24, 160, 18], TITLES[section], { varname: `title-${section}` }));
     buttons.forEach(([text, action, hint], i) => {
       const id = `obj-do-${action.replace(' ', '-')}`;
       const name = /^\d+$/.test(text) ? `${text} Bars` : NAMES[text] ?? text;
@@ -206,7 +202,7 @@ function actionButtons() {
     line('obj-actions-gate', 0, 'obj-actions-early', 0), line('obj-actions-early', 0, 'obj-actions-wait', 0), line('obj-actions-wait', 0, 'obj-set', 0), line('obj-actions-wait', 0, 'obj-actions-first', 0),
     line('obj-actions-early', 0, 'obj-none-lit', 0), line('obj-actions-late', 0, 'obj-none-lit', 0), line('obj-has-ended', 0, 'obj-none-lit', 0),
     line('obj-actions-gate', 1, 'obj-node', 0),
-    line('obj-actions-gate', 2, 'obj-actions-late', 0), line('obj-actions-late', 0, 'obj-actions-stopped', 0), line('obj-actions-stopped', 0, 'obj-set', 0), line('obj-actions-stopped', 0, 'obj-actions-first', 0), line('obj-actions-first', 0, 'obj-picture', 0), line('obj-actions-first', 0, 'obj-expanded', 0),
+    line('obj-actions-gate', 2, 'obj-actions-late', 0), line('obj-actions-late', 0, 'obj-actions-stopped', 0), line('obj-actions-stopped', 0, 'obj-set', 0), line('obj-actions-stopped', 0, 'obj-actions-first', 0), line('obj-actions-first', 0, 'obj-picture', 0),
     ...['obj-is-starting', 'obj-is-ready', 'obj-has-ended'].map((state) => line(state, 0, 'obj-actions-gate', 0)),
   );
   return { boxes, lines, names };
@@ -277,16 +273,27 @@ export function buildPatcher() {
     message('obj-state-size', `presentation_rect ${STATUS.join(' ')}`, [440, 60, 200, 22]),
     pictureBox('obj-picture', [560, 500, PICTURE[2], PICTURE[3]], PICTURE, {
       varname: 'picture', annotation_name: 'Lines',
-      annotation: 'The lines that Write puts into Live. Orange lines are not in Live yet, blue ones are. Hold the mouse over a line to read its values. Click to see the lines larger.',
+      annotation: 'The lines that Write puts into Live. Orange lines are not in Live yet, blue ones are. Hold the mouse over a line to read its values. Click to make the device wide and the lines larger, and click again to go back.',
     }),
-    // From right to left: open the window, then keep it above Live.
-    object('obj-expand', 't b b', [560, 670, 40, 22], 1, ['bang', 'bang']),
-    message('obj-expand-open', 'open', [680, 670, 40, 22]),
-    object('obj-expand-window', 'pcontrol', [740, 670, 60, 22], 1, ['']),
-    expandedWindow(),
+    // A click on the lines is "bang", and one on a button under a question is "answer yes" or "answer no".
+    object('obj-clicked', 'route answer', [560, 640, 80, 22], 2, ['', '']),
+    object('obj-answer', 'prepend action answer', [660, 640, 130, 22], 1, ['']),
+    // A click on the lines makes the device wide, and the next one narrow. Only Live's own devices can open a view above the chain.
+    { box: { id: 'obj-is-wide', maxclass: 'toggle', numinlets: 1, numoutlets: 1, outlettype: ['int'], parameter_enable: 0, patching_rect: [560, 670, 22, 22] } },
+    object('obj-which-width', 'sel 1 0', [600, 670, 60, 22], 1, ['bang', 'bang', '']),
+    object('obj-widen', 't b b', [560, 700, 40, 22], 1, ['bang', 'bang']),
+    object('obj-narrow', 't b b', [620, 700, 40, 22], 1, ['bang', 'bang']),
+    message('obj-width-wide', `setwidth ${WIDE_WIDTH}`, [680, 700, 90, 22]),
+    // 0 is the width that the objects need.
+    message('obj-width-narrow', 'setwidth 0', [780, 700, 80, 22]),
+    // Live only takes a new width from the low-priority queue.
+    object('obj-later', 'deferlow', [680, 730, 60, 22], 1, ['']),
+    object('obj-patcher', 'thispatcher', [780, 730, 70, 22], 1, ['', '']),
     ...DIVIDERS.map(divider),
     ...actions.boxes,
   ];
+
+  boxes.push(...placeMessages(boxes));
 
   const lines = [
     line('obj-in', 0, 'obj-out', 0), line('obj-in', 1, 'obj-out', 1),
@@ -298,9 +305,13 @@ export function buildPatcher() {
     line('obj-route', 1, 'obj-browse', 0), line('obj-route', 2, 'obj-lit', 0),
     line('obj-route', 3, 'obj-length', 0), line('obj-length', 0, 'obj-title-length', 0),
     line('obj-route', 4, 'obj-place', 0), line('obj-place', 0, 'obj-write-text', 0),
-    line('obj-route', 5, 'obj-picture', 0), line('obj-route', 5, 'obj-expanded', 0),
-    line('obj-picture', 0, 'obj-expand', 0), line('obj-expand', 1, 'obj-expand-open', 0), line('obj-expand-open', 0, 'obj-expand-window', 0),
-    line('obj-expand-window', 0, 'obj-expanded', 0), line('obj-expand', 0, 'obj-expanded', 1),
+    line('obj-route', 5, 'obj-picture', 0),
+    line('obj-picture', 0, 'obj-clicked', 0), line('obj-clicked', 1, 'obj-is-wide', 0), line('obj-clicked', 0, 'obj-answer', 0), line('obj-answer', 0, 'obj-actions-gate', 1),
+    line('obj-is-wide', 0, 'obj-which-width', 0),
+    line('obj-which-width', 0, 'obj-widen', 0), line('obj-widen', 1, 'obj-width-wide', 0), line('obj-widen', 0, 'obj-places-wide', 0),
+    line('obj-which-width', 1, 'obj-narrow', 0), line('obj-narrow', 1, 'obj-places-narrow', 0), line('obj-narrow', 0, 'obj-width-narrow', 0),
+    line('obj-width-wide', 0, 'obj-later', 0), line('obj-width-narrow', 0, 'obj-later', 0), line('obj-later', 0, 'obj-this', 0),
+    line('obj-places-wide', 0, 'obj-patcher', 0), line('obj-places-narrow', 0, 'obj-patcher', 0),
     line('obj-is-starting', 0, 'obj-gate', 0), line('obj-is-ready', 0, 'obj-gate', 0), line('obj-has-ended', 0, 'obj-gate', 0),
     line('obj-button', 0, 'obj-gate', 1),
     line('obj-gate', 0, 'obj-wait', 0), line('obj-gate', 1, 'obj-open', 0), line('obj-gate', 2, 'obj-again', 0),

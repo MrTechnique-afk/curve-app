@@ -394,15 +394,15 @@ async function handleDevice(request, response, { action, searchParams, device })
     sendJson(response, 200, await device.settings());
   } else if (action === 'take' || action === 'done') {
     allowMethods(request, ['POST']);
-    const { id, ok, outcome, text } = await readJson(request, 10000);
-    if (action === 'done') device.finish(id, { ok: ok === true, text: String(text), ...(['written', 'partly', 'failed', 'unsure', 'first'].includes(outcome) && { outcome }) });
+    const { id, ok, outcome, text, key } = await readJson(request, 10000);
+    if (action === 'done') device.finish(id, { ok: ok === true, text: String(text), ...(['written', 'partly', 'failed', 'unsure', 'first', 'ask'].includes(outcome) && { outcome }), ...(outcome === 'ask' && { key: String(key) }) });
     else if (!device.take(id)) throw new HttpError(409, 'This was done already.');
     sendJson(response, 200, { ok: true });
   } else if (action === '') {
     allowMethods(request, ['POST']);
-    const { do: wanted } = await readJson(request, 1000);
+    const { do: wanted, sure } = await readJson(request, 1000);
     if (!device.isAction(wanted)) throw new HttpError(400, 'This Curve does not know that button. Update Curve.');
-    sendJson(response, 200, await device.run(wanted));
+    sendJson(response, 200, await device.run(wanted, { sure: typeof sure === 'string' ? sure : undefined }));
   } else throw new HttpError(404, 'There is no such file.');
 }
 

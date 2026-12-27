@@ -2,6 +2,7 @@
  * What the buttons on the Curve device in Live do. The page runs this when it is open, and Curve's server when it is not,
  * so a button has the same result either way. No DOM.
  */
+import { ownAfter, questionFor, stillOwn } from './write-check.mjs';
 import { defaultRecipe, METHODS } from '../engine/generators.mjs';
 import { barLength, regenerate, reroll, vary } from '../engine/lanes.mjs';
 import { updateFollowers } from '../engine/links.mjs';
@@ -41,21 +42,6 @@ export function autoWaits(session, wroteTo) {
   if (!last) return `Not written yet. Press Write to replace what these controls have in ${now}. After that, each change is written there.`;
   const why = isSame ? `Something changed since the last write to ${now}, such as the length, the lanes or the clip in Live.` : `The last write went to ${last}, and Write now goes to ${now}.`;
   return `Not written yet. ${why} Press Write to replace what these controls have in ${now}.`;
-}
-/**
- * Which controls have Curve's own line in the Arrangement, so that it may be replaced without a question.
- * `clipIds`: the clips that the write left there. After Undo in Live they are gone, and the user's own line is back.
- */
-export function ownLines(session, laneIds, { clipIds = [] }) {
-  if (session.destination.kind !== 'arrangement' || !clipIds.length) return null;
-  return { place: placeKey(session), keys: session.lanes.filter((l) => laneIds.includes(l.id)).map((l) => l.target.key), clipIds, time: Date.now() };
-}
-/** @returns {Promise<object|null>} `own` while that write is still in Live */
-export const stillOwn = async (link, own) => (own?.clipIds?.length && await link.isInLive({ clipIds: own.clipIds }).catch(() => false) ? own : null);
-/** The lanes that the user has to be asked about before a write to the Arrangement. */
-export function lanesToAsk(session, plan, own) {
-  const known = own?.place === placeKey(session) ? own.keys : [];
-  return session.lanes.filter((l) => plan.mayReplace?.includes(l.id) && !known.includes(l.target.key));
 }
 export const autoText = (on, session) => (on ? `Auto is on. Each change from now on is written to ${placeOf(session)}.` : 'Auto is off. Press Write to put changes into Live.');
 const refuse = (text) => ({ session: null, text });
@@ -163,10 +149,12 @@ export const whereToSee = ({ destination }) => (destination.kind === 'session'
   : 'To see it in Live, press A in the Arrangement.');
 
 /**
- * Writes a saved session to Live without the page. What the page would ask about first is left to the page.
- * @returns {Promise<{ok:boolean, outcome?:'first'|'partly', text:string}>} `first`: the person has to do something before a write can work
+ * Writes a saved session to Live without the page.
+ * @param {{own?:object|null, sure?:string, onReport?:(report:object, own:object|null, packed:object|null) => void}} [options]
+ *   `own`: from write-check.mjs; `sure`: the key of the question that the user said yes to
+ * @returns {Promise<{ok:boolean, outcome?:'first'|'partly'|'ask', text:string, key?:string}>} `first`: the person has to do something before a write can work; `ask`: `text` needs a yes
  */
-export async function writeWithoutPage(link, saved, onReport, own = []) {
+export async function writeWithoutPage(link, saved, { own = null, sure, onReport } = {}) {
   if (!saved.lanes.length) return { ok: false, outcome: 'first', text: NO_LANES };
   if (!saved.lanes.some((l) => l.on)) return { ok: false, outcome: 'first', text: 'Every lane is turned off, so there is nothing to write. Click Open Curve and turn one on.' };
   const set = await link.readSet();
@@ -179,19 +167,16 @@ export async function writeWithoutPage(link, saved, onReport, own = []) {
     return { ok: false, outcome: 'first', text: 'Nothing was written. A parameter has other values in Live now. Click Open Curve and look at the lanes first.' };
   }
   const plan = await link.plan(session);
-  if (plan.needsConfirm.length) return { ok: false, outcome: 'first', text: 'Nothing was written. A clip would have to be split. Click Open Curve and write from there to decide.' };
-  let toAsk = lanesToAsk(session, plan, null);
-  for (const lines of toAsk.length ? own : []) {
-    if (toAsk.length) toAsk = lanesToAsk(session, plan, await stillOwn(link, lines));
-  }
-  if (toAsk.length) return { ok: false, outcome: 'first', text: 'Nothing was written. These controls have automation in Live that could be replaced. Click Open Curve and write from there to decide.' };
+  const known = await stillOwn(link, own);
+  const question = questionFor(session, plan, known);
+  if (question && question.key !== sure) return { ok: false, outcome: 'ask', key: question.key, text: question.text };
   if (!plan.steps.some((step) => step.action === 'write')) {
     const [first] = plan.blocked;
     return { ok: false, text: `Nothing was written. ${first ? `${nameOf(session.lanes.find((l) => l.id === first.laneId).target)}: ${first.reason}` : ''}`.trim() };
   }
-  const report = await link.write(plan);
+  const report = await link.write(plan, { confirm: Boolean(question) });
   const { written, failed } = readReport(session, plan, report);
-  onReport?.(report, ownLines(session, written.map(({ lane }) => lane.id), report), packWrite({ place: placeKey(session), points: new Map(written.map(({ lane }) => [lane.id, lane.points])) }, report));
+  onReport?.(report, ownAfter(known, session, plan, report, question?.asked), packWrite({ place: placeKey(session), points: new Map(written.map(({ lane }) => [lane.id, lane.points])) }, report));
   const total = count(written.length + failed.length, 'lane');
   if (failed.length) return { ok: false, ...(written.length && { outcome: 'partly' }), text: `${written.length} of ${total} written to ${placeOf(session)}. Click Open Curve and write from there to see why.` };
   const isOther = (step) => step.action === 'write' && Math.abs(step.endBeat - step.startBeat - session.lengthBeats) > 0.001;

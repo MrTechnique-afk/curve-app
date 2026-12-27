@@ -20,7 +20,7 @@ export { createKeeper, createRemoteKeeper } from './originals.mjs';
  *   valueItems:string[]|null, value:number, returnId?:string}} Target `returnId`: the return track that a send goes to
  * @typedef {{ok:boolean, writes:{laneIds:string[], where:string, ok:boolean, message:string}[],
  *   undoSteps:number, clipIds?:string[], madeIds?:string[], changedClips?:ChangedClip[], places?:Place[], unsure?:boolean,
- *   warnings:string[], stopped?:boolean}} Report `clipIds`: clips that are there after the write; `madeIds`: every clip made on the way;
+ *   warnings:string[], stopped?:boolean}} Report `clips`: {id, was, startBeat, endBeat, laneIds} for each clip in the order of the steps, `was` being its id before; `clipIds`: clips that are there after the write; `madeIds`: every clip made on the way;
  *   `stopped`: an answer from Live stayed away, so nothing more was sent
  * @typedef {{key:string, before:string, after:string}} Place what a track, a control or the list of scenes looked like around the write
  * @typedef {{path:string, before:string|null, after:string|null}} ChangedClip the automation of a Session clip that was there already
@@ -119,6 +119,11 @@ export function createLink(call, { readSoundFile = async () => { throw new LinkE
         problems: [...result.problems, ...lost.filter((one) => !isBack(one)).map(({ clip }) => `${clip.trackName}, scene ${clip.scene + 1}: this clip is not in Live any more as it was when the list was opened. Nothing was changed there. Open the list again.`)],
         report: { ...result.report, start },
       };
+    },
+    /** @returns {Promise<Set<string>>} those of these clips that Live still has */
+    clipsInLive: async (clipIds) => {
+      const found = await read.many(clipIds, { name: prop('name') });
+      return new Set(clipIds.filter((_, i) => found[i]));
     },
     isInLive: (report) => isInLive(run, read, report),
     reopened: (report) => reopened(run, report),
@@ -717,7 +722,7 @@ async function checkMixer(read, trackPath, lanes) {
 
 /** Carries out one plan. Each step looks at Live again first, and nothing is tried twice. */
 function createWriter(run, read, plan, options) {
-  const report = { ok: false, writes: [], replaced: [], added: [], undoSteps: 0, warnings: [] };
+  const report = { ok: false, writes: [], replaced: [], added: [], undoSteps: 0, warnings: [], clips: [] };
   /** Places where an earlier step failed, so later steps there are left out. */
   const failed = [];
   /** New clips without automation yet: their labels, by place. Two tracks can have one name, so a label is not enough. */
@@ -875,6 +880,7 @@ function createWriter(run, read, plan, options) {
     const isTouched = now.length !== 1 || now[0].id !== clip.id || !isSame(step, now[0]);
     if (isTouched) report.undoSteps += 1;
     now.filter((piece) => piece.id !== clip.id).forEach((piece) => everMade.add(piece.id));
+    now.forEach(({ id, startBeat, endBeat }) => report.clips.push({ id, was: clip.id, startBeat, endBeat, laneIds: [] }));
     const isCut = (beat) => now.some((piece) => Math.abs(piece.startBeat - beat) <= SAME_BEAT);
     if (!step.cuts.every(isCut) || now.length !== step.cuts.length + 1 || pieces.some((piece) => piece?.ok === false)) {
       throw new LinkError('refused', isTouched
@@ -934,6 +940,7 @@ function createWriter(run, read, plan, options) {
       writtenTracks.set(String(step.trackId), step.trackName);
     }
     const good = lines.filter((_, i) => answer.lines[i].ok);
+    report.clips.push({ id: newId, was: clip.id, startBeat: step.startBeat, endBeat: step.endBeat, laneIds: good.map((line) => line.laneId) });
     // The mixer's controls are written by name, and the clip lists them by id.
     const idsOf = had.size ? new Map(await Promise.all(good.map(async (line) => [line, await textParameter(read, line.target).catch(() => null)]))) : new Map();
     if (wasThere) report.replaced.push(...good.filter((line) => had.has(idsOf.get(line))).map((line) => ({ laneId: line.laneId, where: step.label ?? step.where })));

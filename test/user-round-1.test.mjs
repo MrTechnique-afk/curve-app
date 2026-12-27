@@ -9,7 +9,8 @@ import { createLink } from '../live/link.mjs';
 import { writeTakes } from '../live/takes.mjs';
 import { createSimLive } from '../sim/sim-live.mjs';
 import { copyPoints, pastePoints, within } from '../web/edits.mjs';
-import { lanesToAsk, ownLines, stillOwn, writeWithoutPage } from '../web/quick.mjs';
+import { writeWithoutPage } from '../web/quick.mjs';
+import { ownAfter, parseOwn, questionFor, stillOwn } from '../web/write-check.mjs';
 import { createTails } from '../web/tails.mjs';
 
 const sim = createSimLive();
@@ -146,21 +147,49 @@ test('a loop that is still as generated has the same line in every repeat of a l
 });
 
 test('a write to the Arrangement says which controls have automation there already', async () => {
-  const inArrangement = { ...addTarget(resize(newSession(), 16), targets[0], { method: 'drift' }), destination: { kind: 'arrangement', startBeat: 0 } };
+  const inArrangement = { ...addTarget(resize(newSession(), 64), targets[0], { method: 'drift' }), destination: { kind: 'arrangement', startBeat: 0 } };
   const plan = await link.plan(inArrangement);
   assert.deepEqual(plan.mayReplace, [inArrangement.lanes[0].id]);
-  assert.equal(lanesToAsk(inArrangement, plan, null).length, 1);
-  const write = async () => ownLines(inArrangement, plan.mayReplace, await link.write(await link.plan(inArrangement), { confirm: true }));
-  const own = await write();
-  assert.ok(own.clipIds.length);
-  assert.equal(lanesToAsk(inArrangement, plan, await stillOwn(link, own)).length, 0, 'Curve wrote this line');
-  const later = { ...inArrangement, destination: { kind: 'arrangement', startBeat: 64 } };
-  assert.equal(lanesToAsk(later, await link.plan(later), own).length, 1, 'other bars are asked about again');
-  const { ok, text } = await writeWithoutPage(link, later);
-  assert.equal(ok, false);
-  assert.match(text, /could be replaced|have to be split/);
+  const question = questionFor(inArrangement, plan, null);
+  assert.match(question.text, /^This replaces any automation that .+ already has in bars 1 to 16\.$/);
+  const refused = await writeWithoutPage(link, inArrangement);
+  assert.deepEqual([refused.ok, refused.outcome, refused.key, refused.text], [false, 'ask', question.key, question.text]);
+  assert.equal((await writeWithoutPage(link, inArrangement, { sure: 'another question' })).outcome, 'ask');
+
+  let own = null;
+  const write = async (session, sure) => writeWithoutPage(link, session, { own, sure, onReport: (report, next) => { own = next; } });
+  assert.equal((await write(inArrangement, question.key)).ok, true);
+  assert.equal((await write(inArrangement)).ok, true, 'not asked again in the same place');
+  own = parseOwn(JSON.parse(JSON.stringify(own)));
+  assert.match((await write(resize(inArrangement, 16))).text, /^The clip “.+” is cut at bar 5\. Its notes and sound stay\.$/, 'Curve may replace its own line, and only asks about the clip');
+
+  const longer = resize(inArrangement, 128);
+  const more = await write(longer);
+  assert.match(more.text, /already has in bars 17 to 32\./, 'only the bars that are new');
+  assert.equal((await write(longer, more.key)).ok, true);
+  assert.equal((await write(longer)).ok, true);
+  assert.equal((await write(inArrangement)).ok, true, 'a part of it');
+
   await sim.call('ppal-manage', { action: 'undo', steps: 1 });
-  assert.equal(await stillOwn(link, own), null, 'after Undo in Live the line of the user is back');
+  assert.equal((await write(inArrangement)).ok, true, 'the yes for these bars is still valid after Undo');
+  const restarted = { ...link, status: async () => ({ ...await link.status(), start: 'later' }) };
+  assert.equal(await stillOwn(restarted, own), null, 'ids and answers end when Live is opened again');
+});
+
+test('without a yes, a line of Curve may be replaced only while its clip is in Live', async () => {
+  const session = { ...addTarget(resize(newSession(), 16), targets[1], { method: 'drift' }), destination: { kind: 'arrangement', startBeat: 0 } };
+  const plan = { ...await link.plan(session), mayReplace: [session.lanes[0].id], splits: [] };
+  const report = { start: (await link.status()).start, clips: [{ id: 'gone', was: 'x', startBeat: 0, endBeat: 16, laneIds: [session.lanes[0].id] }] };
+  const own = ownAfter(null, session, plan, report);
+  assert.equal(questionFor(session, plan, own), null);
+  assert.ok(questionFor(session, plan, await stillOwn(link, own)), 'after Undo in Live the line of the user is back');
+  // The next write gives the clip another id. It keeps the lines of other controls.
+  const next = ownAfter(own, session, plan, { ...report, clips: [{ id: 'new', was: 'gone', startBeat: 0, endBeat: 16, laneIds: [] }] });
+  assert.equal(questionFor(session, plan, { ...next, lines: next.lines.filter(({ clip }) => clip === 'new') }), null);
+  // A yes ends when the control had no automation at the next write: what comes later is the user's.
+  const said = ownAfter(null, session, plan, { ...report, clips: [] }, [{ lane: session.lanes[0], from: 0, to: 16 }]);
+  assert.equal(questionFor(session, plan, said), null);
+  assert.deepEqual(ownAfter(said, session, { ...plan, mayReplace: [] }, { ...report, clips: [] }).answers, []);
 });
 
 test('undoing variations refuses when one of them was undone in Live already', async () => {

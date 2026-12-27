@@ -44,9 +44,9 @@ function showOutcome(kind, text = '') {
 
 let drawn = '';
 /** Sends the lines to curve-picture.js, which draws them. Only when they changed, because drawing takes time from Live. */
-function showPicture(picture, place = '') {
+function showPicture(picture) {
   const { lanes = [], bars = 0, beats = 4, more = 0 } = picture ?? {};
-  const text = JSON.stringify([lanes, bars, beats, more, place]);
+  const text = JSON.stringify([lanes, bars, beats, more]);
   if (text === drawn) return;
   drawn = text;
   // Max may put quotation marks around a name that contains ordinary spaces.
@@ -55,7 +55,7 @@ function showPicture(picture, place = '') {
     max.outlet('picture', 'lane', isWritten ? 1 : 0, ...[name, full, low, high, ...axis].map(word), ...values);
     if (texts.length) max.outlet('picture', 'texts', ...texts.map(word));
   }
-  max.outlet('picture', 'draw', bars, more, beats, ...place.split(' ').filter(Boolean));
+  max.outlet('picture', 'draw', bars, more, beats);
 }
 
 /** Lights the length that the lanes have, and Auto and Add Knobs while they are on. A click has changed its own button already, so `always` sets all of them. */
@@ -64,10 +64,10 @@ async function showSettings(always = false) {
   const answer = port && await askServer('GET', '/device/settings').catch(() => null);
   // A Curve from before these lights has no such address, and answers with a text only.
   if (answer && typeof answer.auto === 'boolean') lit = { bars: answer.bars, auto: answer.auto, write: answer.write, adding: answer.adding === true };
-  if (answer?.picture !== undefined) showPicture(answer.picture, answer.write);
+  if (answer?.picture !== undefined) showPicture(answer.picture);
   if (!always && (acting || waiting.length || JSON.stringify(lit) === before)) return;
   // The lanes were changed or written in Curve's window meanwhile, so what was said about them is out of date.
-  if (!always) showOutcome('');
+  if (!always) { question = ''; showOutcome(''); }
   for (const bars of LENGTHS) max.outlet('lit', `bars${bars}`, lit?.bars === bars ? 1 : 0);
   max.outlet('lit', 'auto', lit?.auto ? 1 : 0);
   max.outlet('lit', 'knobs', lit?.adding ? 1 : 0);
@@ -244,10 +244,12 @@ let acting = false;
 /** One at a time. A button that is clicked more often than this can follow is not carried out much later. */
 const MOST_WAITING = 5;
 const waiting = [];
+/** The key of the question over the lines, or ''. Curve only takes a yes for the question that was shown. */
+let question = '';
 
 /** @returns {Promise<{text:string, adding?:boolean}>} what the Curve on this port says about the action */
-function askCurve(action) {
-  return askServer('POST', '/device', JSON.stringify({ do: action }));
+function askCurve(action, sure) {
+  return askServer('POST', '/device', JSON.stringify({ do: action, ...(action === 'write' && { sure }) }));
 }
 
 function askServer(method, address, body = '') {
@@ -281,14 +283,27 @@ async function act() {
   if (acting) return;
   acting = true;
   while (waiting.length) {
-    const action = waiting.shift();
+    let action = waiting.shift();
+    const asked = question;
+    question = '';
+    if (action.startsWith('answer ')) {
+      if (action === 'answer no' || !asked) {
+        showOutcome('');
+        show(asked ? 'Nothing was written.' : 'The lanes have changed since that question. Press Write again.');
+        continue;
+      }
+      action = 'write yes';
+    }
+    const sure = action === 'write yes' ? asked : '';
+    action = action.replace(' yes', '');
     if (action === 'write') {
       show('Writing into Live.');
       showOutcome('running', 'Your lines are on their way into Live.');
     } else showOutcome('');
     try {
-      const { text, adding, outcome: kind = 'failed' } = await askCurve(action);
-      show(text);
+      const { text, adding, outcome: kind = 'failed', key = '' } = await askCurve(action, sure);
+      if (action === 'write' && kind === 'ask') question = key;
+      show(question ? 'Curve has a question about this write.' : text);
       if (action === 'write') showOutcome(kind, text);
       if (adding) followAdding();
     } catch (error) {

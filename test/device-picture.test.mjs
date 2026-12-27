@@ -30,7 +30,7 @@ function startScript(size = [210, 153]) {
   vm.runInContext(code, context);
   const send = ({ lanes, bars, beats, more }) => {
     for (const { name, full, isWritten, low, high, axis, values, texts } of lanes) { context.lane(isWritten ? 1 : 0, name, full, low, high, ...axis, ...values); context.texts(...texts); }
-    context.draw(bars, more, beats, 'Write', 'puts', 'them', 'there.');
+    context.draw(bars, more, beats);
     context.paint();
   };
   return { seen, context, send };
@@ -98,13 +98,31 @@ test('the mouse over a line reads the bar, the beat and the value there', () => 
   assert.deepEqual(at(0, 20), []);
 });
 
-test('the larger window shows where Write puts the lines, whole names, and stays inside its box', () => {
+test('the wide device shows whole names, and stays inside its box', () => {
   for (const count of [0, 1, 3, 12, 30]) {
-    const { seen, send } = startScript([720, 420]);
+    const { seen, send } = startScript([520, 153]);
     send(pictureOf(sessionOf(Array.from({ length: count }, (_, i) => line(String(i), RISE))), null));
-    assert.equal(seen.texts.includes('Write puts them there.'), count > 0);
     assert.equal(seen.texts.includes('Bass › Filter › Knob 0'), count > 0);
-    assert.ok(seen.points.every(([x, y]) => x >= 0 && x <= 720 && y >= 0 && y <= 420));
+    assert.ok(seen.points.every(([x, y]) => x >= 0 && x <= 520 && y >= 0 && y <= 153));
+  }
+});
+
+test('a question has two buttons, and only a click on one of them answers it', () => {
+  for (const size of [[210, 153], [520, 153]]) {
+    const { seen, context, send } = startScript(size);
+    send(pictureOf(sessionOf([line('a', RISE)]), null));
+    seen.texts.length = 0;
+    context.outcome('ask', ...'This replaces any automation that Cutoff already has in bars 1 to 8.'.split(' '));
+    context.paint();
+    assert.equal(seen.texts[0], 'Are you sure?');
+    assert.deepEqual(seen.texts.slice(-2), ['Cancel', 'Write']);
+    context.onclick(20, 40);
+    assert.deepEqual(seen.out, [], 'a click on the text does nothing');
+    const [no, yes] = context.answerButtons();
+    context.onclick(no.left + 5, 135);
+    context.onclick(yes.left + 5, 135);
+    assert.deepEqual(seen.out, [[0, 'answer', 'no'], [0, 'answer', 'yes']]);
+    assert.ok(yes.left + yes.width <= size[0]);
   }
 });
 

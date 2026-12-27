@@ -2,6 +2,16 @@
 
 The part for a version is shown in Curve when it offers that version as an update.
 
+## 0.8.2
+
+- After this update, save your Set and open it again. Until then, the device looks as it did before.
+- The question before a write is short: "Are you sure?", which controls, and which bars. The rest is under Details.
+- It comes once for each place in the Arrangement, and not at every write. Curve asks when it cannot know whether the automation there is yours, or when a clip has to be cut. It remembers your yes until Live or the Set is opened again, also after Undo.
+- The device can ask it too, with Write and Cancel over the lines, so Curve's window can stay closed.
+- With Auto on, Curve never answers that question for you. It waits until you press Write once.
+- A click on the lines now makes the device itself wide, and the next click narrow. The separate window is gone.
+- What is shown after a write is shorter.
+
 ## 0.8.1
 
 - After this update, save your Set and open it again. Until then, the device looks as it did before.

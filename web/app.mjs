@@ -8,7 +8,7 @@ import {
 import { createHistory } from '../engine/history.mjs';
 import { applyPreset, BUILT_IN_PRESETS, makePreset, parsePreset, startingTop } from '../engine/presets.mjs';
 import { canFollow, stopFollowing, updateFollowers } from '../engine/links.mjs';
-import { fitsClip, loopLength, repeatSession, setLoop, SHORTEST_LOOP, stretchLoop, updateLoops } from '../engine/loops.mjs';
+import { loopLength, repeatSession, setLoop, SHORTEST_LOOP, stretchLoop, updateLoops } from '../engine/loops.mjs';
 import { applyShape, makeShape, parseShape } from '../engine/shapes.mjs';
 import { barBeatToBeats } from '../engine/notation.mjs';
 import { connectTransport } from './transport.mjs';
@@ -36,15 +36,17 @@ import { askFollow } from './follow.mjs';
 import { listenToDevice, stepsWithoutPage, stopAdding } from './device-tasks.mjs';
 import { clipToFit, loadFirst, selectedAutomation, startingRecipe } from './knobs.mjs';
 import { createTails } from './tails.mjs';
-import { NO_LANES, autoText, autoWaits, isOwnButton, lanesToAsk, ownLines, placeKey, quickChange, readCandidates, stillOwn, targetText, whereToSee, writeText } from './quick.mjs';
+import { NO_LANES, autoText, autoWaits, isOwnButton, placeKey, quickChange, readCandidates, targetText, whereToSee, writeText } from './quick.mjs';
 import { chooseSongParts } from './song-parts.mjs';
 import { outcomeOf, variationsReport, writeVariations } from './variations.mjs';
 import { recordKnob } from './record.mjs';
+import { isGeneralNote } from '../live/plan.mjs';
 import { createEventList, namesIn, sessionInReport } from '../live/problem-report.mjs';
 import { reportProblem } from './report-problem.mjs';
 import { connectToolbars } from './toolbar.mjs';
 import { createUpdates } from './update.mjs';
 import { COMMAND, askText, closeMenu, copyField, copyText, h, setOptions, setText, showDialog, toggleMenu } from './dom.mjs';
+import { ARE_YOU_SURE, AUTO_ASKS, ownAfter, parseOwn, questionFor, stillOwn } from './write-check.mjs';
 import { finerValue, learnScale, scaleOf } from './scales.mjs';
 import { barLength, count, formatValue, isLocked, nameOf, parseValue, positionText, rangeText, readBars, readReport, setLock, snapValue, valueCount } from './format.mjs';
 
@@ -124,8 +126,6 @@ let goneWrite = null;
 function forgetWrite(note = '') { written = { place: '', points: new Map() }; lastWrite = null; lastPutBack = null; writeNote = note; }
 /** The report of putting clips back, for as long as the status says so. */
 let lastPutBack = null;
-/** Differences in length between lanes and clips that the user has already agreed to. */
-const acceptedLengths = new Set();
 let masterSeed = randomSeed();
 let playing = false;
 let busy = false;
@@ -1428,10 +1428,10 @@ async function planNow() {
 }
 
 /**
- * @param {{onAsk?:() => void}} [options] onAsk: called when the user has to decide something before the write
+ * @param {{ask?:(question:object) => boolean}} [options] ask: answers a question about this write in place of the dialog
  * @returns {Promise<boolean>} true when every lane that is on was written
  */
-async function write({ onAsk } = {}) {
+async function write({ ask } = {}) {
   if (busy) { say('Curve is still busy with Live. Press Write again in a moment.'); return false; }
   if (!lanesOn().length) {
     const isEmpty = !current().lanes.length;
@@ -1447,17 +1447,18 @@ async function write({ onAsk } = {}) {
   try {
     const { sent, plan } = await planNow();
     ui = { ...ui, own: await stillOwn(link, ui.own) };
-    const confirm = await confirmPlan(sent, plan, () => { writing = false; render(); onAsk?.(); });
+    const question = questionFor(sent, plan, ui.own);
+    const confirm = plan.steps.some((step) => step.action === 'write') && (!question || (ask ? ask(question) : await askInWindow(sent, plan, question)));
     if (!confirm) {
       const reasons = plan.blocked.map(({ laneId, reason }) => `${nameOf(sent.lanes.find((l) => l.id === laneId).target)}: ${reason}`);
-      if (plan.steps.some((step) => step.action === 'write')) showReport('Nothing was written', [h('p', { text: 'You pressed Cancel, so Live is as it was. Press Write when you want to go on.' })], [], 'first');
+      if (question) { if (!ask) showReport('Nothing was written', [h('p', { text: 'You pressed Cancel, so Live is as it was.' })], [], 'first'); }
       else showReport('Nothing was written', [h('ul', {}, reasons.map((text) => h('li', { text })))], [reportButton()], 'failed');
       return false;
     }
     writing = true;
     render();
     const report = await link.write(plan, { confirm });
-    return finishWrite(sent, plan, report);
+    return finishWrite(sent, plan, report, { asked: question?.asked });
   } catch (error) {
     showFailed(error);
     return false;
@@ -1524,10 +1525,9 @@ async function writeChanges() {
     ({ sent } = planned);
     const { plan } = planned;
     ui = { ...ui, own: await stillOwn(link, ui.own) };
-    if (plan.needsConfirm.length || lanesToAsk(sent, plan, ui.own).length) {
-      const text = `Not written, because ${plan.needsConfirm.length ? 'a clip would have to be split' : 'automation that is in the Arrangement could be replaced'}. Press Write to decide.`;
-      say(text, true);
-      return { ok: false, text };
+    if (questionFor(sent, plan, ui.own)) {
+      say(AUTO_ASKS, true);
+      return { ok: false, text: AUTO_ASKS };
     }
     const ok = finishWrite(sent, plan, await link.write(plan), { quiet: true });
     return { ok, text: ok ? `Written to ${placeText(sent)}.` : 'Not everything was written. Open Curve to see why.' };
@@ -1541,7 +1541,6 @@ async function writeChanges() {
   }
 }
 
-/** Shows the plan when something has to be decided or cannot be written. Returns what link.write() takes as `confirm`. */
 /** Says which loaded lines a write puts into other bars than the ones they came from. */
 function movedTexts(sent, ids) {
   const text = (start, end) => rangeText(start, end, sent.meter).toLowerCase();
@@ -1553,50 +1552,37 @@ function movedTexts(sent, ids) {
   });
 }
 
-async function confirmPlan(sent, plan, onAsk) {
+/** One short question. What else could be of use is behind Details. Returns what link.write() takes as `confirm`. */
+async function askInWindow(sent, plan, { text }) {
+  writing = false;
+  render();
   const writes = plan.steps.filter((step) => step.action === 'write');
-  const lengths = sent.destination.kind !== 'session' ? [] : writes
-    .filter((step) => Math.abs(step.endBeat - step.startBeat - sent.lengthBeats) > 0.001
-      && !step.laneIds.every((id) => fitsClip(sent.lanes.find((l) => l.id === id), sent, step.endBeat - step.startBeat)))
-    .map((step) => [step.where, step.endBeat - step.startBeat, sent.lengthBeats].join());
-  const newLengths = lengths.some((key) => !acceptedLengths.has(key));
-  const toAsk = lanesToAsk(sent, plan, ui.own);
-  if (!plan.needsConfirm.length && !plan.blocked.length && !newLengths && !toAsk.length) return true;
   const lanesIn = (steps) => new Set(steps.flatMap((step) => step.laneIds));
-  const writable = lanesIn(writes);
-  const withoutSplit = lanesIn(writes.filter((step) => !step.needsSplit));
-  const nameFor = (id) => nameOf(sent.lanes.find((l) => l.id === id).target);
-  const list = (title, items) => (items.length ? [h('h3', { text: title }), h('ul', {}, items.map((text) => h('li', { text })))] : []);
+  const list = (title, items) => (items.length ? [h('h3', { text: title }), h('ul', {}, items.map((item) => h('li', { text: item })))] : []);
   const doing = plan.steps.filter((step) => step.action !== 'split').map((step) => (step.action === 'create-clip'
     ? `${step.label}: add an empty clip named “Curve”` : `${step.label}: ${step.laneIds.map((id) => sent.lanes.find((l) => l.id === id).target.paramName).join(', ')}`));
-  const title = writable.size ? 'Check before writing' : 'Nothing can be written';
-  events.add('Question', [title, ...plan.needsConfirm, ...plan.blocked.map(({ laneId, reason }) => `${nameFor(laneId)}: ${reason}`), ...plan.notes].join(' / '));
-  const buttons = writable.size ? [{ label: 'Cancel', value: false }] : [{ label: 'Close', value: false }];
-  if (plan.needsConfirm.length && withoutSplit.size) buttons.push({ label: 'Write without splitting', value: 'skip' });
-  if (writable.size) buttons.push({ label: plan.needsConfirm.length ? 'Split and write' : `Write ${count(writable.size, 'lane')}`, value: true, main: true });
-  onAsk?.();
-  const answer = await showDialog({
-    title,
-    wide: true,
+  events.add('Question', [ARE_YOU_SURE, text, ...plan.blocked.map(({ reason }) => reason)].join(' / '));
+  const buttons = [{ label: 'Cancel', value: false }];
+  if (plan.splits.length && writes.some((step) => !step.needsSplit)) buttons.push({ label: 'Write without cutting', value: 'skip' });
+  buttons.push({ label: 'Write', value: true, main: true });
+  return showDialog({
+    title: ARE_YOU_SURE,
     body: [
-      newLengths ? list('Notes', plan.notes) : [],
-      list('Needs your decision', plan.needsConfirm),
-      plan.needsConfirm.length && withoutSplit.size ? list('Gets nothing with “Write without splitting”', writes.filter((step) => step.needsSplit).map((step) => step.label)) : [],
-      toAsk.length ? [h('h3', { text: 'Could replace automation of yours' }), h('ul', {}, toAsk.map((l) => h('li', { text: nameOf(l.target) }))),
-        h('p', { text: `Live has automation for ${toAsk.length > 1 ? 'these controls' : 'this control'}. Live does not say where it is, and Curve cannot see its line. Anything it has in ${rangeText(sent.destination.startBeat, sent.destination.startBeat + sent.lengthBeats, sent.meter).toLowerCase()} is replaced. Only Undo in Live brings it back.` })] : [],
-      toAsk.length ? list('Check the bars that these lines go to', movedTexts(sent, writable)) : [],
-      list('Cannot be written', plan.blocked.map(({ laneId, reason }) => `${nameFor(laneId)}: ${reason}`)),
-      list('Will be written', doing),
-      newLengths ? [] : list('Notes', plan.notes),
+      h('p', { text }),
+      h('details', {}, h('summary', { text: 'Details' }),
+        list('Will be written', doing),
+        list('Lines that go to other bars than they came from', movedTexts(sent, lanesIn(writes))),
+        list('Cannot be written', plan.blocked.map(({ laneId, reason }) => `${nameOf(sent.lanes.find((l) => l.id === laneId).target)}: ${reason}`)),
+        h('p', { text: 'Undo in Live brings back what was there. Curve asks once for each place, until you open Live or the Set again.' })),
     ],
     buttons,
   });
-  if (answer) lengths.forEach((key) => acceptedLengths.add(key));
-  return answer;
 }
 
-/** @param {{quiet?:boolean}} [options] quiet: nothing is shown when all went well */
-function finishWrite(sent, plan, report, { quiet = false } = {}) {
+const UNDO_TEXT = 'Undo takes back the newest changes in Live first. If you changed something in Live after this write, that change is undone too, or instead. In that case use Live\'s own Undo History.';
+
+/** @param {{quiet?:boolean, asked?:object[]}} [options] quiet: nothing is shown when all went well; asked: what the user said yes to */
+function finishWrite(sent, plan, report, { quiet = false, asked } = {}) {
   const result = readReport(sent, plan, report);
   const place = placeKey(sent);
   const known = written.place === place ? written.points : new Map();
@@ -1604,8 +1590,9 @@ function finishWrite(sent, plan, report, { quiet = false } = {}) {
   goneWrite = null;
   lastPutBack = null;
   writeNote = '';
+  ui = { ...ui, own: ownAfter(ui.own, sent, plan, report, asked) };
   if (result.written.length) {
-    ui = { ...ui, wroteTo: sent.destination, own: ownLines(sent, result.written.map(({ lane }) => lane.id), report), ...(!quiet && { autoPlace: place }) };
+    ui = { ...ui, wroteTo: sent.destination, ...(!quiet && { autoPlace: place }) };
     save();
   }
   written = { place, points: written.place === place ? new Map(written.points) : new Map() };
@@ -1619,7 +1606,6 @@ function finishWrite(sent, plan, report, { quiet = false } = {}) {
     const names = replaced.filter((r) => r.where === where).map((r) => sent.lanes.find((l) => l.id === r.laneId).target.paramName);
     return `Replaced the automation that ${names.length > 3 ? count(names.length, 'control') : names.join(', ')} had in ${where}.`;
   });
-  if (sent.destination.kind === 'arrangement' && result.written.length && plan.steps.some((s) => s.action === 'write' && !report.added?.includes(s.label))) changes.push('Any automation that these controls had in the clips there was replaced.');
   if (report.added?.length) changes.push(`Added a new clip named “Curve” at ${report.added.join('; ')}.`);
   if (quiet && !result.failed.length && !report.warnings.length) {
     if (changes.length) say(changes.join(' '), true);
@@ -1644,11 +1630,13 @@ function finishWrite(sent, plan, report, { quiet = false } = {}) {
     changes.map((text) => h('p', { text })),
     section('Not written', result.failed.map(line)),
     result.failed.length ? section('Written', result.written.map(line))
-      : h('details', {}, h('summary', { text: `Written to ${placeText(sent)}` }), h('ul', {}, result.written.map((w) => h('li', { text: line(w) })))),
+      : h('details', {}, h('summary', { text: 'Details' }), h('ul', {}, result.written.map((w) => h('li', { text: line(w) }))),
+        plan.notes.filter(isGeneralNote).map((text) => h('p', { text })),
+        report.undoSteps > 0 && !transport.demo ? h('p', { text: UNDO_TEXT }) : null),
     result.skipped.length ? h('p', { text: `${count(result.skipped.length, 'lane')} turned off, not written.` }) : null,
     section('Check', report.warnings),
-    section('Notes', plan.notes),
-    report.undoSteps > 0 && !transport.demo ? h('p', { text: 'Undo takes back the newest changes in Live first. If you changed something in Live after this write, that change is undone too, or instead. In that case use Live\'s own Undo History.' }) : null,
+    section('Notes', plan.notes.filter((text) => !isGeneralNote(text) || result.failed.length)),
+    result.failed.length && report.undoSteps > 0 && !transport.demo ? h('p', { text: UNDO_TEXT }) : null,
   ], buttons, !result.failed.length ? 'written' : result.written.length || result.failed.some((f) => f.partly) ? 'partly' : 'failed');
   if (!result.failed.length && !report.warnings.length) $('report').dataset.done = '1';
   updateDemo({ force: true, highlight: new Set(result.written.map(({ lane }) => lane.target.key)) });
@@ -2768,7 +2756,7 @@ function onKey(event) {
 // --- The buttons on the device in Live ---
 
 /** The same as `web/quick.mjs` does without a page, but with a step in History, and with questions about a write. */
-async function runFromDevice({ action, target }, early) {
+async function runFromDevice({ action, target, sure }) {
   if (document.querySelector('dialog[open]')) return { ok: false, outcome: 'first', text: 'Curve has a question or a list open. Click Open Curve and close it first.' };
   if (busy) return { ok: false, outcome: 'first', text: 'Curve is still writing. Click again in a moment.' };
   closeMenu();
@@ -2794,7 +2782,9 @@ async function runFromDevice({ action, target }, early) {
   if (action === 'write') {
     if (!lanesOn().length) return { ok: false, outcome: 'first', text: current().lanes.length ? 'Every lane is turned off, so there is nothing to write. Click Open Curve and turn one on.' : NO_LANES };
     const place = placeText(current());
-    const ok = await write({ onAsk: () => early('Curve has a question about this write. Click Open Curve to answer it.') });
+    let question = null;
+    const ok = await write({ ask: (asked) => { question = asked.key === sure ? null : asked; return !question; } });
+    if (question) return { ok: false, outcome: 'ask', key: question.key, text: question.text };
     const title = $('report').querySelector('h2')?.textContent;
     if (ok) return { ok, text: `${title}, ${place}. ${whereToSee(current())}` };
     const { outcome } = $('report').dataset;
@@ -2826,7 +2816,7 @@ function loadIfChanged(revision) {
 
 function restore(data) {
   if (data.ui && typeof data.ui === 'object') {
-    const { theme, graph, snap, grid, varyAmount, writeFirst, autoWrite, autoPlace, wroteTo, scope, selected, loadedLines, tool, settings, panel, tools, playhead: line, makers } = data.ui;
+    const { theme, graph, snap, grid, varyAmount, writeFirst, autoWrite, autoPlace, wroteTo, scope, selected, loadedLines, tool, settings, panel, tools, playhead: line, makers, own } = data.ui;
     const there = new Set((Array.isArray(data.session?.lanes) ? data.session.lanes : []).map((l) => l?.id));
     const wasSelected = Array.isArray(selected) && selected.length > 1 && selected.every((id) => there.has(id));
     if (wasSelected) { [selectedId] = selected; selectedIds = new Set(selected); }
@@ -2842,8 +2832,7 @@ function restore(data) {
       autoWrite: autoWrite === true,
       autoPlace: String(autoPlace ?? ''),
       wroteTo: ['session', 'arrangement'].includes(wroteTo?.kind) ? wroteTo : null,
-      // Live gives out its ids again after a restart, so what they meant before is not trusted.
-      own: null,
+      own: parseOwn(own),
       loadedLines: Number.isInteger(loadedLines) ? loadedLines : null,
       tool: TOOLS.some((t) => t.id === tool) ? tool : DEFAULT_UI.tool,
       settings: typeof settings === 'boolean' ? settings : DEFAULT_UI.settings,

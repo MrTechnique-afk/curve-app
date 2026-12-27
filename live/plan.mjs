@@ -79,6 +79,15 @@ function lengthWords(beats, meter) {
   return `${bars} ${bars === 1 ? 'bar' : 'bars'}`;
 }
 
+const REPLACED_IN_CLIP = 'If a parameter already had automation in the clip, all of it is replaced, including any part that the curve does not cover.';
+const REPLACED_IN_PLACE = 'If a parameter already had automation in the same place, it is replaced.';
+const GENERAL_ARRANGEMENT = [
+  'Arrangement automation belongs to the track. If you move a clip later, its automation stays where it was.',
+  'If nothing changes in Live after writing, turn off Options > Lock Envelopes in Live and write again.',
+];
+/** True for a note that is the same for every write, and so says nothing about this one. */
+export const isGeneralNote = (text) => [REPLACED_IN_CLIP, REPLACED_IN_PLACE, ...GENERAL_ARRANGEMENT].includes(text);
+
 /**
  * @param {object} session
  * @param {LiveState} live
@@ -87,6 +96,8 @@ function lengthWords(beats, meter) {
 export function makePlan(session, live) {
   const plan = {
     steps: [], notes: [], needsConfirm: [], blocked: [],
+    // The clips that have to be cut, as in `needsConfirm`: {clipId, name, at}.
+    splits: [],
     // Lanes whose control has automation in Live that a write in the Arrangement may replace, and nothing in Curve can put back.
     mayReplace: [],
     // Bars of the lanes, in beats from their start, where an audio track has no clip that could hold automation.
@@ -109,8 +120,7 @@ export function makePlan(session, live) {
   if (plan.steps.some((step) => step.action === 'write' && !(session.destination.kind === 'session' && isNew(step.where)))) {
     // In a Session clip Live keeps one envelope per parameter, and a write replaces all of it.
     plan.notes.push(session.destination.kind === 'session'
-      ? 'If a parameter already had automation in the clip, all of it is replaced, including any part that the curve does not cover.'
-      : 'If a parameter already had automation in the same place, it is replaced.');
+      ? REPLACED_IN_CLIP : REPLACED_IN_PLACE);
   }
   if (session.destination.kind === 'arrangement') {
     plan.mayReplace = [...new Set(plan.steps.filter((step) => step.action === 'write').flatMap((step) => step.laneIds))].filter((id) => live.targets[id].automated);
@@ -300,8 +310,7 @@ function planArrangement({ plan, session, live, track, lanes: wanted, block }) {
     writes.push(...steps);
   }
   plan.steps.push(...before, ...writes);
-  addOnce(plan.notes, 'Arrangement automation belongs to the track. If you move a clip later, its automation stays where it was.');
-  addOnce(plan.notes, 'If nothing changes in Live after writing, turn off Options > Lock Envelopes in Live and write again.');
+  GENERAL_ARRANGEMENT.forEach((text) => addOnce(plan.notes, text));
 }
 
 function addOnce(list, text) {
@@ -347,6 +356,7 @@ function splitStep({ plan, track, writes, clip, cuts, meter }) {
   const name = clip.name ? `the clip "${clip.name}"` : 'a clip';
   const span = `${placeText(clip.startBeat, meter)} to ${placeText(clip.endBeat, meter)}`;
   const at = cuts.map((cut) => placeText(cut, meter)).join(' and at ');
+  plan.splits.push({ clipId: clip.id, name: clip.name ?? '', at });
   plan.needsConfirm.push(`${track.name}: ${name} (${span}) is partly outside the range. Curve has to split it at ${at}, which makes ${cuts.length + 1} clips from it. The notes and the sound stay. Automation that these controls have there is replaced.`);
   const where = `${track.path}[${positionText(clip.startBeat, meter)}]`;
   return {
